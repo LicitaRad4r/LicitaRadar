@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { configurarToken } from '@/services/http'
-import { API_MOCK } from '@/services/config'
 import { Provedores } from '@/components/Provedores'
 import { configurarSessao, sessao } from '@/lib/sessao'
 import { ErroDeConfiguracao } from '@/lib/configFirebase'
@@ -14,8 +13,9 @@ function desenhar(conteudo: ReactNode) {
 }
 
 async function iniciar() {
-  if (API_MOCK) {
-    // Carregados só quando o mock está ligado, para não irem no build de produção.
+  // A comparação direta com a variável (sem passar pelo API_MOCK) deixa o Vite trocá-la por true ou false
+  // no build e descartar o import do mock no build de produção.
+  if (import.meta.env.VITE_API_MOCK === 'true') {
     const [{ worker }, { criarSessaoMock }] = await Promise.all([import('./mocks/browser'), import('./mocks/sessao')])
     await worker.start({ onUnhandledFrame: 'bypass' })
     configurarSessao(criarSessaoMock())

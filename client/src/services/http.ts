@@ -2,6 +2,7 @@ import createClient, { type Middleware } from 'openapi-fetch'
 import { API_URL } from './config'
 import { ApiError, erroDeConexao } from './erros'
 import type { paths } from './schema'
+import { marcarChamadasDemoradas } from './servidorAcordando'
 
 type ObterToken = () => Promise<string | null>
 
@@ -77,7 +78,9 @@ export const api = createClient<paths>({
   fetch: (request) => globalThis.fetch(request),
 })
 
-api.use(autenticacao, tratamentoCentral)
+// As respostas passam pelos middlewares na ordem inversa: o aviso de servidor acordando vem por último
+// para ser encerrado antes que a `autenticacao` transforme a falha de rede em erro.
+api.use(autenticacao, tratamentoCentral, marcarChamadasDemoradas)
 
 type Resultado<T> = { data?: T; error?: unknown; response: Response }
 

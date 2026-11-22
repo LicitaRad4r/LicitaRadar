@@ -29,7 +29,7 @@ describe('Certidões', () => {
   it('lista primeiro as certidões em alerta, na ordem de urgência, e depois as em dia', async () => {
     abrirCertidoes()
 
-    expect(screen.getByRole('status', { name: 'Carregando certidões' })).toBeInTheDocument()
+    expect(await screen.findByRole('status', { name: 'Carregando certidões' })).toBeInTheDocument()
     await screen.findByRole('heading', { name: 'CRF do FGTS' })
 
     expect(nomesEm(grupo(/Precisam de atenção \(3\)/))).toEqual([
