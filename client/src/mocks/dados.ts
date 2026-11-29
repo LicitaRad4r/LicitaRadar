@@ -210,7 +210,12 @@ function criarEstadoInicial() {
     { id: 'cert-estadual', nome: 'Certidão negativa do DF', validade: somarDias(hoje, 60) },
   ].map(calcularCertidao)
 
-  return { perfil: structuredClone(perfilInicial), certidoes }
+  /**
+   * null = nunca houve salvamento de perfil; usa todos os editais com os scores padrão.
+   * Set = IDs dos editais aprovados pelo perfil salvo (US08).
+   */
+  const scoresVisiveis: Set<string> | null = null
+  return { perfil: structuredClone(perfilInicial), certidoes, scoresVisiveis }
 }
 
 export let banco = criarEstadoInicial()

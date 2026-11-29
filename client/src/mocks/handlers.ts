@@ -5,6 +5,21 @@ import { diaEmBrasilia, hojeEmBrasilia } from '@/lib/datas'
 import { banco, calcularCertidao, editais } from './dados'
 
 /**
+ * Recalcula quais editais são aprovados pelo perfil atual, usando correspondência de termos
+ * idêntica à do backend (normalizar + busca parcial). Chamado após salvar o perfil (US08).
+ */
+function recalcularScoresMock(perfil: PerfilDTO) {
+  const termos = (perfil.termosChave ?? []).map((t) => normalizar(t))
+  const aprovados = new Set<string>()
+  for (const edital of editais()) {
+    const textoNorm = normalizar(`${edital.titulo} ${edital.descricao ?? ''}`)
+    const casaComTermo = termos.length === 0 || termos.some((t) => t.length > 0 && textoNorm.includes(t))
+    if (casaComTermo) aprovados.add(edital.id)
+  }
+  banco.scoresVisiveis = aprovados
+}
+
+/**
  * Mock da API seguindo server/openapi.yaml (v0.3). Serve para desenvolver as telas
  * enquanto o back não implementa as rotas, e para os testes.
  *
@@ -152,6 +167,8 @@ export const handlers = [
         }
         const primeiro = !banco.perfil.empresaId
         banco.perfil = { ...perfil, empresaId: banco.perfil.empresaId ?? 'empresa-demo' }
+        // Recalcula quais editais são visíveis para o novo perfil (US08 / BUG-009).
+        recalcularScoresMock(banco.perfil)
         return HttpResponse.json(banco.perfil, { status: primeiro ? 201 : 200 })
       },
       { negocio: false },
@@ -172,7 +189,14 @@ export const handlers = [
 
       const cenario = cenarioAtual()
       const ingeridos = cenario === 'vazio' ? [] : editais()
-      const doPerfil = cenario === 'descartados' ? [] : ingeridos
+      // Após salvar o perfil (US08), filtra pelos editais aprovados no recálculo.
+      const aprovadosNoPerfil =
+        cenario === 'descartados'
+          ? []
+          : banco.scoresVisiveis !== null
+            ? ingeridos.filter((e) => banco.scoresVisiveis!.has(e.id))
+            : ingeridos
+      const doPerfil = aprovadosNoPerfil
       const filtrados = filtrarFeed(doPerfil, params)
         .map(({ descricao: _d, linkPncp: _l, ...item }) => item)
         .sort(comparar)
