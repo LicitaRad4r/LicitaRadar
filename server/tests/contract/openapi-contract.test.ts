@@ -282,14 +282,16 @@ describe('Estrutura e rotas do contrato OpenAPI 3.1 (openapi.yaml)', () => {
   test('define versão OpenAPI 3.1.0, título da API e servidor local na porta 3333', () => {
     expect(openapiTexto).toMatch(/^openapi:\s*3\.1\.0/m)
     expect(openapiTexto).toMatch(/title:\s*LicitaRadar API/)
-    expect(openapiTexto).toMatch(/version:\s*0\.[23]\.0/)
+    expect(openapiTexto).toMatch(/version:\s*0\.[234]\.0/)
     expect(openapiTexto).toContain('url: http://localhost:3333')
   })
 
-  test('documenta as 7 rotas e 9 operações do contrato v0.3 (CP2: perfil, feed, edital, certidões e saúde)', () => {
-    // v0.3: saíram feedback, acompanhamento(s), alertas e PATCH/DELETE de certidão (sem base na documentação / plano do CP2).
+  test('documenta as 9 rotas e 11 operações do contrato v0.4 (CP4: perfil, feed, edital, certidões e saúde)', () => {
+    // v0.4: adicionadas /healthz (liveness) e /readyz (readiness).
     const operacoesEsperadas: Array<[string, string[]]> = [
       ['/health', ['GET']],
+      ['/healthz', ['GET']],
+      ['/readyz', ['GET']],
       ['/v1/perfil', ['GET', 'PUT']],
       ['/v1/feed', ['GET']],
       ['/v1/editais/{editalId}', ['GET']],
@@ -332,7 +334,7 @@ describe('Estrutura e rotas do contrato OpenAPI 3.1 (openapi.yaml)', () => {
 })
 
 describe('CT-SEG-001 a 004, 007 a 009 e 011: barreira de segurança e isolamento no contrato', () => {
-  test('CT-SEG-001 a 003: apenas /health é público e todas as rotas /v1 exigem Bearer JWT com resposta 401', () => {
+  test('CT-SEG-001 a 003: /health, /healthz e /readyz são públicos e todas as rotas /v1 exigem Bearer JWT com resposta 401', () => {
     expect(openapiTexto).toMatch(/^security:\s*\n\s*-\s*bearerAuth:\s*\[\]/m)
     expect(openapiTexto).toMatch(/bearerAuth:\s*\n\s*type:\s*http\s*\n\s*scheme:\s*bearer/m)
 
