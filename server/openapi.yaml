@@ -767,7 +767,7 @@ components:
         totalIngeridos:
           type: integer
           minimum: 0
-          description: Total de editais ingeridos, sem perfil nem filtros.
+          description: Total de editais ingeridos com o prazo ainda aberto (horário de Brasília), sem perfil nem filtros.
         motivoVazio:
           oneOf:
             - type: string
@@ -776,7 +776,7 @@ components:
                 - todos_descartados
                 - filtros
             - type: 'null'
-          description: 'Só vem preenchido quando a lista está vazia: `sem_editais` (nada ingerido), `todos_descartados` (o perfil descartou tudo) ou `filtros` (os filtros eliminaram tudo).'
+          description: 'Só vem preenchido quando a lista está vazia: `sem_editais` (nenhum edital com prazo aberto), `todos_descartados` (o perfil descartou tudo) ou `filtros` (os filtros eliminaram tudo).'
     EditalDetalhe:
       allOf:
         - $ref: '#/components/schemas/FeedItem'
