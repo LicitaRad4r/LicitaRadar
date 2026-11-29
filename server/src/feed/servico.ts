@@ -1,6 +1,6 @@
 import type { Edital, Faixa } from '../dominio/edital.js'
 import { contemParcial, normalizar, palavraUtil } from '../dominio/normalizar.js'
-import { diaBrasilia } from '../dominio/tempo.js'
+import { diaBrasilia, prazoEncerrado } from '../dominio/tempo.js'
 import type { Consulta } from './consulta.js'
 import type { FeedRepo } from './repositorio.js'
 
@@ -61,9 +61,14 @@ function comparar(a: ItemFeed, b: ItemFeed): number {
   )
 }
 
-/** Só lê scores já calculados e filtra: filtros nunca recalculam nota nem recuperam descartados. */
-export async function montarFeed(repo: FeedRepo, empresaId: string, c: Consulta): Promise<RespostaFeed> {
-  const [editais, scores] = await Promise.all([repo.editais(), repo.scores(empresaId)])
+/**
+ * Só lê scores já calculados e filtra: filtros nunca recalculam nota nem recuperam descartados.
+ * Edital com prazo já encerrado (horário de Brasília) nunca aparece, nem entra em `totalIngeridos`: o score só é
+ * recalculado na ingestão, e o score antigo de um edital que o PNCP já não devolve continua gravado.
+ */
+export async function montarFeed(repo: FeedRepo, empresaId: string, c: Consulta, agora: Date = new Date()): Promise<RespostaFeed> {
+  const [todosEditais, scores] = await Promise.all([repo.editais(), repo.scores(empresaId)])
+  const editais = todosEditais.filter((e) => !prazoEncerrado(e.dataLimite, agora))
   const porId = new Map(editais.map((e) => [e.id, e]))
 
   const todos: ItemFeed[] = []

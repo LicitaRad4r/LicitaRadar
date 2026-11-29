@@ -110,7 +110,7 @@ export function buildApp(deps: Dependencias): FastifyInstance {
     app.register(
       async (rotasDoPrefixo) => {
         rotasPerfil(rotasDoPrefixo, deps.perfis, deps.definirClaims)
-        rotasFeed(rotasDoPrefixo, deps.feed)
+        rotasFeed(rotasDoPrefixo, deps.feed, agora)
         if (deps.detalheEdital) rotasEdital(rotasDoPrefixo, deps.detalheEdital)
         rotasCertidoes(rotasDoPrefixo, deps.certidoes, deps.arquivos, agora)
         if (deps.acompanhamentos) rotasAcompanhamentos(rotasDoPrefixo, deps.acompanhamentos, agora)

@@ -38,3 +38,9 @@ export function somarDiasUteis(dia: string, n: number): string {
 }
 
 export const somarDias = (dia: string, n: number): string => new Date(utc(dia) + n * DIA).toISOString().slice(0, 10)
+
+/**
+ * Prazo de propostas já passou? Compara o instante (o prazo tem fuso), então o horário de Brasília entra de graça:
+ * prazo de hoje às 15h ainda vale às 10h e deixa de valer às 16h.
+ */
+export const prazoEncerrado = (dataLimite: string, agora: Date): boolean => new Date(dataLimite).getTime() < agora.getTime()
