@@ -71,9 +71,13 @@ Lê o edital (`editais/{id}`) e o score da empresa do token (`scores/{empresaId}
 O workflow `.github/workflows/ingestao-pncp.yml` chama `POST /jobs/ingestao-pncp` todo dia. A rota é **interna** (fora do contrato do front) e **não usa token do Firebase**: exige `Authorization: Bearer <INGEST_JOB_TOKEN>`, comparado em tempo constante. Sem `INGEST_JOB_TOKEN` no servidor, a rota recusa tudo (401). O token do job não abre nenhuma outra rota, e o token de usuário não abre esta.
 
 O que a ingestão faz, nesta ordem:
-1. Consulta `GET /v1/contratacoes/proposta` do PNCP (propostas em aberto) para pregão eletrônico (6), concorrência eletrônica e presencial (4, 5) e dispensa (8), 50 por página, até `PNCP_MAX_PAGINAS` páginas por modalidade, com uma pausa de `PNCP_INTERVALO_MS` entre as requisições (o PNCP responde 429 depois de uma rajada de ~15 chamadas e não informa o limite). Repete em 429/5xx (respeitando `Retry-After`, com espera crescente) e não repete em 400/422. Se uma modalidade falha, as outras seguem e a falha aparece em `falhasPncp`; se todas falham, a rota responde 502.
+1. **Lê os perfis antes de buscar.** O PNCP é consultado só com a união das UFs e das modalidades cadastradas nos perfis das empresas (perfil sem UF = nacional: busca o país todo; perfil sem modalidade aceita todas). Sem nenhuma empresa com perfil válido, nada é buscado nem gravado. Consulta `GET /v1/contratacoes/proposta` do PNCP (propostas em aberto), uma consulta por modalidade (pregão eletrônico 6, concorrência 4 e 5, dispensa 8) e por UF (parâmetro `uf`), 50 por página, até `PNCP_MAX_PAGINAS` páginas por consulta, com uma pausa de `PNCP_INTERVALO_MS` entre as requisições (o PNCP responde 429 depois de uma rajada de ~15 chamadas e não informa o limite). Repete em 429/5xx (respeitando `Retry-After`, com espera crescente) e não repete em 400/422. Se uma consulta falha, as outras seguem e a falha aparece em `falhasPncp` (`modalidade 6 (GO): HTTP 500`); se todas falham, a rota responde 502. Atenção ao tempo: são `modalidades × UFs` consultas, cada uma com a pausa de `PNCP_INTERVALO_MS`.
 2. Converte cada contratação em `Edital` (`src/ingestao/pncp.ts`). Ficam de fora, e são contadas em `ignoradas`: modalidade que o perfil não filtra, sem prazo de proposta, proposta já encerrada, sem UF, registro inválido. Valor 0 ou ausente vira `null` (orçamento sigiloso). O segmento fica `null`, porque essa consulta não informa o segmento.
-3. Grava os editais (`editais/{id}`, id = número de controle do PNCP sem `/`) e recalcula o score de **cada empresa** para o lote (`scores/{empresaId}_{editalId}`). Pares descartados pelo funil perdem o score antigo. Rodar de novo não duplica nada.
+3. **Janela de prazo**: edital que vence antes do prazo mínimo de todos os perfis (o menor `prazoMinimoDiasUteis`, padrão 3 dias úteis) não serve a nenhuma empresa e não é gravado (`foraDaJanela`). O PNCP não filtra pelo início do prazo; o fim da janela continua `PNCP_DIAS_A_FRENTE`.
+4. **Teto por execução** (`INGEST_MAX_EDITAIS`, padrão 500): ficam primeiro os editais que servem a alguma empresa e, entre eles, os mais recentes. O que passa do teto fica de fora desta rodada (`descartadosPeloTeto`).
+5. **Compara antes de gravar.** Lê só os editais e scores do lote (`getAll`, nunca a coleção inteira) e escreve só o que é novo ou mudou (`editais/{id}`, id = número de controle do PNCP sem `/`; `scores/{empresaId}_{editalId}`). Só remove o score que existe e que passou a ser descartado. Rodar de novo com os mesmos dados não escreve nada.
+
+A resposta do job traz o resumo: `recebidas`, `ignoradas`, `foraDaJanela`, `descartadosPeloTeto`, `falhasPncp`, `busca` (UFs e modalidades pedidas), `empresas`, e, para editais e scores, `...Lidos`, `...Gravados`, `...SemMudanca` (scores também `scoresRemovidos`), mais `leituras` e `escritas` (documentos do Firestore nesta execução).
 
 ### Variáveis de ambiente
 | Variável | Para quê | Padrão |
@@ -84,14 +88,28 @@ O que a ingestão faz, nesta ordem:
 | `PNCP_DIAS_A_FRENTE` | `dataFinal` da consulta = hoje + N dias | 30 |
 | `PNCP_MAX_PAGINAS` | teto de páginas por modalidade | 3 |
 | `PNCP_INTERVALO_MS` | pausa entre requisições ao PNCP (limite de taxa) | 5000 |
+| `INGEST_MAX_EDITAIS` | teto de editais por execução (inteiro maior que zero) | 500 |
 | `CORS_ORIGENS` | origens do front aceitas pelo CORS, separadas por vírgula (em produção, o domínio do Firebase Hosting) | `http://localhost:5173` |
 | `PNCP_BASE_URL` | base da API de consulta | `https://pncp.gov.br/api/consulta` |
+
+### Cota do Firestore (20 mil escritas e 50 mil leituras por dia, plano gratuito)
+Com `E` editais por execução e `C` empresas, uma execução faz no máximo `E × (1 + C)` escritas (cada edital e cada par empresa × edital é gravado ou removido, nunca os dois) e `C + E × (1 + C)` leituras. O pior caso é a primeira rodada; depois só mudanças são escritas. Com o padrão `E = 500` e uma execução por dia:
+
+| Empresas (`C`) | Escritas no pior caso | Cabe em 20 mil/dia? |
+|---|---|---|
+| 5 | 3.000 | sim |
+| 10 | 5.500 | sim |
+| 29 | 15.000 | sim, com 25% de folga para o resto do app |
+| 39 | 20.000 | no limite |
+
+Passando de ~29 empresas, reduza `INGEST_MAX_EDITAIS` para `15000 ÷ (1 + C)`. O resumo da execução traz `leituras` e `escritas` para conferir.
 
 ### Rodando local (emulador no ar)
 ```
 npm run ingest -- --fonte=fixtures   # dados de demonstração, sem internet
 npm run ingest                       # PNCP real
 ```
+Precisa de empresas com perfil no Firestore (`npm run seed`). Rode o comando duas vezes: na segunda, `escritas` vem `0` (nada mudou).
 No Windows/PowerShell, defina antes `$env:FIRESTORE_EMULATOR_HOST="127.0.0.1:8080"` e `$env:FIREBASE_AUTH_EMULATOR_HOST="127.0.0.1:9099"`. Sem emulador, o comando recusa gravar (para não sujar o Firestore real por engano).
 
 ### Ativação em produção (Semana 5)
