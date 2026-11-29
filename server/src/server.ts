@@ -4,7 +4,7 @@ import { acompanhamentoRepoFirestore, editalLeituraFirestore } from './infra/fir
 import { armazenamentoLocal } from './infra/armazenamento-local.js'
 import { certidaoRepoFirestore } from './infra/firestore-certidoes.js'
 import { feedRepoFirestore } from './infra/firestore-feed.js'
-import { ingestaoRepoFirestore } from './infra/firestore-ingestao.js'
+import { ingestaoRepoFirestore, recalculoRepoFirestore } from './infra/firestore-ingestao.js'
 import { verificarFirestore } from './infra/prontidao.js'
 import { criarFontePncp, opcoesPncpDoAmbiente } from './ingestao/cliente-pncp.js'
 import { fonteFixture } from './ingestao/fixtures.js'
@@ -32,6 +32,7 @@ const app = buildApp({
   verificarToken: verificarTokenFirebase,
   definirClaims: definirClaimsFirebase,
   perfis: perfilRepoFirestore(),
+  recalculo: recalculoRepoFirestore(),
   feed: feedRepoFirestore(),
   certidoes: certidaoRepoFirestore(),
   arquivos: armazenamentoLocal(),
