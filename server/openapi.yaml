@@ -235,6 +235,11 @@ paths:
       operationId: obterEdital
       tags: [Editais]
       summary: Detalha um edital
+      description: >-
+        Lê o edital e o score da empresa do token (no máximo 2 leituras). O `id` é o mesmo do feed (número de controle
+        do PNCP com `/` trocado por `-`); o `/` original, codificado na URL, também é aceito. Responde `404`
+        (`NAO_ENCONTRADO`) quando o edital não existe e também quando a empresa não tem score para ele (o perfil o
+        descartou, ou a ingestão já o removeu por encerrado). O score de outra empresa nunca aparece.
       parameters:
         - $ref: '#/components/parameters/EditalId'
       responses:
@@ -250,7 +255,6 @@ paths:
           $ref: '#/components/responses/SemEmpresa'
         '404':
           $ref: '#/components/responses/NaoEncontrado'
-      x-checkpoint: posterior
   /v1/certidoes:
     get:
       operationId: listarCertidoes
