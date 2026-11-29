@@ -7,6 +7,8 @@ import { rotasAcompanhamentos } from './acompanhamento/rotas.js'
 import { origensCors } from './cors-origens.js'
 import type { DependenciasAcompanhamento } from './acompanhamento/repositorio.js'
 import { rotasCertidoes } from './certidoes/rotas.js'
+import type { DetalheEditalRepo } from './edital/repositorio.js'
+import { rotasEdital } from './edital/rotas.js'
 import type { ArmazenamentoArquivos, CertidaoRepo } from './certidoes/repositorio.js'
 import { registrarAuth, type VerificarToken } from './auth.js'
 import type { Relogio } from './dominio/tempo.js'
@@ -25,6 +27,8 @@ export interface Dependencias {
   feed: FeedRepo
   certidoes: CertidaoRepo
   arquivos: ArmazenamentoArquivos
+  /** Detalhe de um edital (`GET /editais/{editalId}`). Sem ele, a rota não existe. */
+  detalheEdital?: DetalheEditalRepo
   /** Kanban de acompanhamento (`/acompanhamentos`). Sem ele, as rotas não existem. */
   acompanhamentos?: DependenciasAcompanhamento
   /** Relógio injetável (testes usam data fixa). */
@@ -107,6 +111,7 @@ export function buildApp(deps: Dependencias): FastifyInstance {
       async (rotasDoPrefixo) => {
         rotasPerfil(rotasDoPrefixo, deps.perfis, deps.definirClaims)
         rotasFeed(rotasDoPrefixo, deps.feed)
+        if (deps.detalheEdital) rotasEdital(rotasDoPrefixo, deps.detalheEdital)
         rotasCertidoes(rotasDoPrefixo, deps.certidoes, deps.arquivos, agora)
         if (deps.acompanhamentos) rotasAcompanhamentos(rotasDoPrefixo, deps.acompanhamentos, agora)
       },
