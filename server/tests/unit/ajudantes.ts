@@ -2,7 +2,15 @@ import { armazenamentoMemoria, certidaoRepoMemoria } from './memoria.js'
 import { buildApp } from '../../src/app.js'
 import type { Usuario } from '../../src/auth.js'
 import type { PerfilRepo } from '../../src/perfil/repositorio.js'
+import type { RecalculoRepo } from '../../src/perfil/recalculo.js'
 import type { PerfilDados } from '../../src/perfil/schema.js'
+
+/** RecalculoRepo em memória: não faz nada (testes de perfil não testam recálculo). */
+export const recalculoNoop: RecalculoRepo = {
+  editaisAbertos: async () => [],
+  gravarScores: async () => {},
+  removerScores: async () => {},
+}
 
 /** Tokens de teste: o próprio texto do token é a chave em `usuarios`. */
 export function criarApp(usuarios: Record<string, Usuario>) {
@@ -26,6 +34,7 @@ export function criarApp(usuarios: Record<string, Usuario>) {
     logger: false,
     feed: { editais: async () => [], scores: async () => [] },
     perfis,
+    recalculo: recalculoNoop,
     certidoes: certidaoRepoMemoria([]),
     arquivos: armazenamentoMemoria().armazenamento,
     verificarToken: async (t) => {
