@@ -1,5 +1,5 @@
-import type { CertidaoDTO, EditalDetalheDTO, Faixa, Modalidade, PerfilDTO, Uf } from '@/services/dto'
-import { diasEntre, hojeEmBrasilia, somarDias } from '@/lib/datas'
+import type { AcompanhamentoDTO, CertidaoDTO, EditalDetalheDTO, Etapa, Faixa, Modalidade, PerfilDTO, Uf } from '@/services/dto'
+import { diaEmBrasilia, diasEntre, hojeEmBrasilia, somarDias } from '@/lib/datas'
 
 /**
  * "Banco" em memória do mock, no formato do contrato v0.3. As ações (salvar perfil, renovar certidão)
@@ -200,7 +200,14 @@ export function calcularCertidao(dados: { id: string; nome: string; validade: st
   return { ...dados, diasRestantes, status }
 }
 
-function criarEstadoInicial() {
+type EstadoDoMock = {
+  perfil: PerfilDTO
+  certidoes: CertidaoDTO[]
+  scoresVisiveis: Set<string> | null
+  acompanhamentos: AcompanhamentoDoMock[]
+}
+
+function criarEstadoInicial(): EstadoDoMock {
   const hoje = hojeEmBrasilia()
   const certidoes = [
     { id: 'cert-trabalhista', nome: 'CNDT (débitos trabalhistas)', validade: somarDias(hoje, -3) },
@@ -215,7 +222,43 @@ function criarEstadoInicial() {
    * Set = IDs dos editais aprovados pelo perfil salvo (US08).
    */
   const scoresVisiveis: Set<string> | null = null
-  return { perfil: structuredClone(perfilInicial), certidoes, scoresVisiveis }
+  const [primeiroEdital, segundoEdital] = editais()
+  const acompanhamentos = [
+    criarAcompanhamento(segundoEdital, 'preparando'),
+    criarAcompanhamento(primeiroEdital, 'interessado'),
+  ]
+
+  return { perfil: structuredClone(perfilInicial), certidoes, scoresVisiveis, acompanhamentos }
+}
+
+export type AcompanhamentoDoMock = Omit<AcompanhamentoDTO, 'diasRestantes' | 'destaque' | 'encerrado'>
+
+export function criarAcompanhamento(edital: EditalDetalheDTO, etapa: Etapa = 'interessado'): AcompanhamentoDoMock {
+  const agora = new Date().toISOString()
+  return {
+    id: `acomp-${edital.id.replace(/\W+/g, '-')}`,
+    editalId: edital.id,
+    etapa,
+    resultado: null,
+    titulo: edital.titulo,
+    orgao: edital.orgao,
+    uf: edital.uf,
+    prazo: edital.prazo,
+    criadoEm: agora,
+    atualizadoEm: agora,
+  }
+}
+
+const DIAS_DE_DESTAQUE = 3
+
+export function calcularAcompanhamento(acompanhamento: AcompanhamentoDoMock): AcompanhamentoDTO {
+  const diasRestantes = diasEntre(hojeEmBrasilia(), diaEmBrasilia(acompanhamento.prazo))
+  return {
+    ...acompanhamento,
+    diasRestantes,
+    destaque: diasRestantes >= 0 && diasRestantes <= DIAS_DE_DESTAQUE,
+    encerrado: diasRestantes < 0 && (acompanhamento.etapa === 'interessado' || acompanhamento.etapa === 'preparando'),
+  }
 }
 
 export let banco = criarEstadoInicial()
