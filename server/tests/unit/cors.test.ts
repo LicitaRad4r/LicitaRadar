@@ -57,11 +57,43 @@ describe('CORS', () => {
     expect(get.headers['access-control-allow-origin']).toBeUndefined()
   })
 
+  it('aceita o site publicado e o canal de preview deste projeto, e recusa outro .web.app', async () => {
+    const app = criar()
+    for (const origem of [
+      'https://licitaradar-13047.web.app',
+      'https://licitaradar-13047.firebaseapp.com',
+      'https://licitaradar-13047--pr-12-abc123.web.app',
+    ]) {
+      const r = await preflight(app, '/v1/feed', origem)
+      expect(r.statusCode, origem).toBe(204)
+      expect(r.headers['access-control-allow-origin'], origem).toBe(origem)
+    }
+    const outro = await preflight(app, '/v1/feed', 'https://outro-projeto.web.app')
+    expect(outro.headers['access-control-allow-origin']).toBeUndefined()
+  })
+
   it('aceita as origens configuradas (ex.: o domínio do Firebase Hosting)', async () => {
     const app = criar(['https://licitaradar.web.app', 'http://localhost:5173'])
     const r = await preflight(app, '/v1/feed', 'https://licitaradar.web.app')
     expect(r.statusCode).toBe(204)
     expect(r.headers['access-control-allow-origin']).toBe('https://licitaradar.web.app')
+  })
+
+  it('preflight de PATCH e DELETE em /v1/acompanhamentos libera os métodos para a origem do Firebase Hosting', async () => {
+    const app = criar(['https://licitaradar.web.app'])
+    for (const url of ['/v1/acompanhamentos/abc', '/acompanhamentos/abc']) {
+      for (const metodo of ['PATCH', 'DELETE']) {
+        const r = await preflight(app, url, 'https://licitaradar.web.app', metodo)
+        expect(r.statusCode, `${metodo} ${url}`).toBe(204)
+        expect(r.headers['access-control-allow-origin']).toBe('https://licitaradar.web.app')
+        expect(String(r.headers['access-control-allow-methods'])).toContain(metodo)
+      }
+    }
+    const lista = await preflight(app, '/v1/acompanhamentos', 'https://licitaradar.web.app', 'POST')
+    expect(lista.statusCode).toBe(204)
+    // Origem fora da lista continua sem permissão.
+    const fora = await preflight(app, '/v1/acompanhamentos/abc', 'http://site-malicioso.example', 'DELETE')
+    expect(fora.headers['access-control-allow-origin']).toBeUndefined()
   })
 
   it('o CORS não abre as rotas: OPTIONS sem os cabeçalhos de preflight não devolve dados e o GET sem token continua 401', async () => {

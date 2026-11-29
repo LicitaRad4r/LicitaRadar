@@ -286,8 +286,8 @@ describe('Estrutura e rotas do contrato OpenAPI 3.1 (openapi.yaml)', () => {
     expect(openapiTexto).toContain('url: http://localhost:3333')
   })
 
-  test('documenta as 9 rotas e 11 operações do contrato v0.4 (CP4: perfil, feed, edital, certidões e saúde)', () => {
-    // v0.4: adicionadas /healthz (liveness) e /readyz (readiness).
+  test('documenta as 11 rotas e 15 operações do contrato v0.4 (perfil, feed, edital, certidões, acompanhamentos e saúde)', () => {
+    // v0.4: adicionadas /healthz (liveness) e /readyz (readiness); os acompanhamentos voltaram com o card #67.
     const operacoesEsperadas: Array<[string, string[]]> = [
       ['/health', ['GET']],
       ['/healthz', ['GET']],
@@ -298,6 +298,8 @@ describe('Estrutura e rotas do contrato OpenAPI 3.1 (openapi.yaml)', () => {
       ['/v1/certidoes', ['GET', 'POST']],
       ['/v1/certidoes/{certidaoId}', ['GET']],
       ['/v1/certidoes/{certidaoId}/renovacao', ['PUT']],
+      ['/v1/acompanhamentos', ['GET', 'POST']],
+      ['/v1/acompanhamentos/{acompanhamentoId}', ['PATCH', 'DELETE']],
     ]
 
     for (const [rota, metodos] of operacoesEsperadas) {
@@ -327,6 +329,9 @@ describe('Estrutura e rotas do contrato OpenAPI 3.1 (openapi.yaml)', () => {
       'Certidao',
       'CertidaoStatus',
       'Faixa',
+      'Acompanhamento',
+      'AcompanhamentoPagina',
+      'Etapa',
     ]) {
       expect(schemaClienteTexto).toContain(`${schema}:`)
     }
