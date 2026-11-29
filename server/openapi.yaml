@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: LicitaRadar API
-  version: 0.3.0
+  version: 0.4.0
   description: |
-    Contrato de interface (v0.3, Checkpoint 2) da API do LicitaRadar.
+    Contrato de interface (v0.4, Checkpoint 4) da API do LicitaRadar.
     Serve de combinado entre backend e frontend. Depois do congelamento da v0.2, campo novo entra livre;
     renomear ou remover um campo só com acordo do backend e do frontend.
 
@@ -64,6 +64,11 @@ info:
     - `FeedItem` passa a exigir também `municipio`, `dataPublicacao` e `valorEstimado` (podem ser nulos), que a API sempre devolve.
     - Saíram as rotas sem base na documentação: feedback do edital, acompanhamento e etapas, alertas, e edição e exclusão de certidão. Se o grupo definir esses comportamentos, voltam com o formato definido.
 
+    Mudanças da v0.3 para a v0.4 (Checkpoint 4)
+    - Novas rotas públicas de saúde para a plataforma de hospedagem: `GET /healthz` (liveness) e `GET /readyz` (readiness com verificação do Firestore).
+    - `GET /healthz` responde `{ status: "ok" }` enquanto a API estiver de pé.
+    - `GET /readyz` responde `{ status: "ready" }` ou `503 { status: "unavailable" }` conforme o Firestore responda a tempo.
+
 servers:
   - url: http://localhost:3333
     description: Desenvolvimento local (docker compose)
@@ -94,6 +99,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+  /healthz:
+    get:
+      operationId: verificarLiveness
+      tags: [Infra]
+      summary: Liveness — a API está de pé
+      description: Responde enquanto o processo estiver no ar, independente das dependências. Usada pela plataforma de hospedagem (Render) para decidir se reinicia o serviço.
+      security: []
+      responses:
+        '200':
+          description: Processo no ar.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaudeSimples'
+  /readyz:
+    get:
+      operationId: verificarReadiness
+      tags: [Infra]
+      summary: Readiness — a API e o Firestore estão prontos
+      description: 'Responde `ready` somente quando a dependência crítica (Firestore) também responde. Plataforma usa para rotear tráfego somente quando pronto.'
+      security: []
+      responses:
+        '200':
+          description: API e Firestore prontos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaudeSimples'
+        '503':
+          description: Dependência indisponível (Firestore não respondeu a tempo). Corpo sem detalhes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: unavailable
   /v1/perfil:
     get:
       operationId: obterPerfil
@@ -446,6 +490,15 @@ components:
         timestamp:
           type: string
           format: date-time
+    SaudeSimples:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - ready
     Erro:
       type: object
       required:
