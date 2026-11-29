@@ -58,6 +58,15 @@ Na hospedagem (Render): configure o *Health Check Path* como `/healthz`. Use o `
 
 Testes: `tests/unit/ingestao.test.ts` (as rotas, com a dependência simulada) e `tests/unit/prontidao.test.ts` (o `verificarFirestore`: resposta, falha, timeout de 3 s e credencial inválida).
 
+## Detalhe do edital (`GET /v1/editais/{editalId}`)
+
+Lê o edital (`editais/{id}`) e o score da empresa do token (`scores/{empresaId}_{editalId}`): no máximo 2 leituras por abertura, nunca a coleção.
+
+- O `id` é o mesmo do feed (número de controle do PNCP com `/` trocado por `-`, como a ingestão grava). O `/` original, codificado na URL (`%2F`), também funciona: o servidor aplica a mesma troca antes de ler.
+- `404` (`NAO_ENCONTRADO`) se o edital não existe **ou** se a empresa não tem score para ele (descartado pelo perfil, ou removido pela ingestão por encerrado). O score de outra empresa nunca aparece.
+- `linkPncp` é montado do número de controle (`https://pncp.gov.br/app/editais/{cnpj}/{ano}/{sequencial}`) e some se o id não tem esse formato.
+- Sem token: `401`. Sem empresa configurada: `403`. Testes: `tests/unit/edital-detalhe.test.ts` e `tests/integration/edital-detalhe-firestore.test.ts`.
+
 ## Ingestão do PNCP
 O workflow `.github/workflows/ingestao-pncp.yml` chama `POST /jobs/ingestao-pncp` todo dia. A rota é **interna** (fora do contrato do front) e **não usa token do Firebase**: exige `Authorization: Bearer <INGEST_JOB_TOKEN>`, comparado em tempo constante. Sem `INGEST_JOB_TOKEN` no servidor, a rota recusa tudo (401). O token do job não abre nenhuma outra rota, e o token de usuário não abre esta.
 

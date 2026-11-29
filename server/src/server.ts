@@ -3,6 +3,7 @@ import { definirClaimsFirebase, perfilRepoFirestore, verificarTokenFirebase } fr
 import { acompanhamentoRepoFirestore, editalLeituraFirestore } from './infra/firestore-acompanhamentos.js'
 import { armazenamentoLocal } from './infra/armazenamento-local.js'
 import { certidaoRepoFirestore } from './infra/firestore-certidoes.js'
+import { detalheEditalFirestore } from './infra/firestore-edital.js'
 import { feedRepoFirestore } from './infra/firestore-feed.js'
 import { ingestaoRepoFirestore } from './infra/firestore-ingestao.js'
 import { verificarFirestore } from './infra/prontidao.js'
@@ -33,6 +34,7 @@ const app = buildApp({
   definirClaims: definirClaimsFirebase,
   perfis: perfilRepoFirestore(),
   feed: feedRepoFirestore(),
+  detalheEdital: detalheEditalFirestore(),
   certidoes: certidaoRepoFirestore(),
   arquivos: armazenamentoLocal(),
   acompanhamentos: { repo: acompanhamentoRepoFirestore(), editais: editalLeituraFirestore() },
