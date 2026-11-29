@@ -1,7 +1,7 @@
 import { getFirestore, type DocumentReference, type WriteBatch } from 'firebase-admin/firestore'
-import type { Edital } from '../dominio/edital.js'
+import type { Edital, RegistroScore } from '../dominio/edital.js'
 import type { PerfilDados } from '../perfil/schema.js'
-import type { EmpresaComPerfil, IngestaoRepo } from '../ingestao/servico.js'
+import { chaveDoScore, type EmpresaComPerfil, type IngestaoRepo } from '../ingestao/servico.js'
 import { iniciarFirebase } from './firebase.js'
 
 /** O Firestore aceita até 500 operações por lote. */
@@ -12,6 +12,7 @@ type Operacao = (lote: WriteBatch) => void
 /**
  * Editais são globais (`editais/{id}`); scores são `scores/{empresaId}_{editalId}` (mesmo formato do seed).
  * As empresas e seus perfis vêm de `empresas/{id}.perfil`.
+ * Cada documento lido ou escrito conta na cota diária: a ingestão lê o que já existe para só escrever o que mudou.
  */
 export function ingestaoRepoFirestore(): IngestaoRepo {
   iniciarFirebase()
@@ -26,6 +27,16 @@ export function ingestaoRepoFirestore(): IngestaoRepo {
   }
   const ref = (colecao: string, id: string): DocumentReference => db.collection(colecao).doc(id)
 
+  /** Lê só os documentos pedidos (`getAll`, em lotes), sem varrer a coleção. */
+  async function lerPorId(colecao: string, ids: string[]) {
+    const docs: FirebaseFirestore.DocumentSnapshot[] = []
+    for (let i = 0; i < ids.length; i += LOTE) {
+      const refs = ids.slice(i, i + LOTE).map((id) => ref(colecao, id))
+      docs.push(...(await db.getAll(...refs)))
+    }
+    return docs.filter((d) => d.exists)
+  }
+
   return {
     async empresas(): Promise<EmpresaComPerfil[]> {
       const snap = await db.collection('empresas').get()
@@ -34,14 +45,22 @@ export function ingestaoRepoFirestore(): IngestaoRepo {
         return perfil ? [{ id: d.id, perfil }] : []
       })
     },
+    async editaisExistentes(ids) {
+      const docs = await lerPorId('editais', ids)
+      return new Map(docs.map((d) => [d.id, { ...(d.data() as Omit<Edital, 'id'>), id: d.id }]))
+    },
+    async scoresExistentes(pares) {
+      const docs = await lerPorId('scores', pares.map((p) => chaveDoScore(p.empresaId, p.editalId)))
+      return new Map(docs.map((d) => [d.id, d.data() as RegistroScore]))
+    },
     async gravarEditais(editais) {
       await emLotes(editais, ({ id, ...resto }: Edital) => (lote) => lote.set(ref('editais', id), resto))
     },
     async gravarScores(scores) {
-      await emLotes(scores, (s) => (lote) => lote.set(ref('scores', `${s.empresaId}_${s.editalId}`), s))
+      await emLotes(scores, (s) => (lote) => lote.set(ref('scores', chaveDoScore(s.empresaId, s.editalId)), s))
     },
     async removerScores(pares) {
-      await emLotes(pares, (p) => (lote) => lote.delete(ref('scores', `${p.empresaId}_${p.editalId}`)))
+      await emLotes(pares, (p) => (lote) => lote.delete(ref('scores', chaveDoScore(p.empresaId, p.editalId))))
     },
   }
 }

@@ -1,8 +1,10 @@
 import type { Edital, RegistroScore } from '../dominio/edital.js'
+import { diaBrasilia, diasUteisEntre } from '../dominio/tempo.js'
 import type { PerfilDados } from '../perfil/schema.js'
 import { PerfilEntrada } from '../perfil/schema.js'
-import { calcularScore } from '../score/score.js'
+import { calcularScore, type ResultadoScore } from '../score/score.js'
 import type { FontePncp } from './cliente-pncp.js'
+import { filtroDosPerfis } from './filtro.js'
 import { normalizarContratacao, type MotivoIgnorado } from './pncp.js'
 
 export interface EmpresaComPerfil {
@@ -10,72 +12,183 @@ export interface EmpresaComPerfil {
   perfil: PerfilDados
 }
 
+export interface ParEmpresaEdital {
+  empresaId: string
+  editalId: string
+}
+
 /** Escrita e leitura da ingestão. Implementação real em `infra/firestore-ingestao.ts`. */
 export interface IngestaoRepo {
   empresas(): Promise<EmpresaComPerfil[]>
+  /** Lê os editais que já estão gravados (só os ids pedidos). Quem não existe não aparece no mapa. */
+  editaisExistentes(ids: string[]): Promise<Map<string, Edital>>
+  /** Lê os scores que já estão gravados para os pares pedidos. A chave do mapa é `empresaId_editalId`. */
+  scoresExistentes(pares: ParEmpresaEdital[]): Promise<Map<string, RegistroScore>>
   gravarEditais(editais: Edital[]): Promise<void>
   gravarScores(scores: RegistroScore[]): Promise<void>
-  /** Remove o score de pares que agora são descartados (o edital mudou, por exemplo). */
-  removerScores(pares: Array<{ empresaId: string; editalId: string }>): Promise<void>
+  /** Remove scores que existem e agora são descartados (o edital mudou, por exemplo). Só chamar com scores existentes. */
+  removerScores(pares: ParEmpresaEdital[]): Promise<void>
 }
 
 export interface ResultadoIngestao {
   /** Contratações devolvidas pela fonte. */
   recebidas: number
-  /** Editais gravados (sem repetidos). */
-  editaisGravados: number
   ignoradas: Record<MotivoIgnorado, number>
-  /** Modalidades que falharam no PNCP (a ingestão segue com as demais). */
+  /** Editais cujo prazo vence antes do prazo mínimo de todos os perfis: não servem a nenhuma empresa e não são gravados. */
+  foraDaJanela: number
+  /** Editais que sobraram além do teto por execução (`INGEST_MAX_EDITAIS`) e ficaram de fora desta rodada. */
+  descartadosPeloTeto: number
+  /** Modalidades (e UFs) que falharam no PNCP (a ingestão segue com as demais). */
   falhasPncp: string[]
+  /** O que foi pedido ao PNCP, a partir dos perfis. `null` quando nenhuma empresa tem perfil válido (nada foi buscado). */
+  busca: { ufs: string[] | null; modalidades: number[] } | null
   empresas: number
+  editaisLidos: number
+  editaisGravados: number
+  editaisSemMudanca: number
+  scoresLidos: number
   scoresGravados: number
+  scoresSemMudanca: number
   scoresRemovidos: number
+  /** Documentos lidos e escritos no Firestore nesta execução (empresas + editais + scores), para vigiar a cota diária. */
+  leituras: number
+  escritas: number
 }
 
 export interface DependenciasIngestao {
   fonte: FontePncp
   repo: IngestaoRepo
   agora?: () => Date
+  /** Teto de editais por execução. Padrão: `INGEST_MAX_EDITAIS` ou 500. */
+  maxEditais?: number
 }
 
+/** Teto padrão de editais por execução (ADR-0007): com 500 editais e até 39 empresas, uma rodada por dia cabe nas 20 mil escritas/dia. */
+export const MAX_EDITAIS_PADRAO = 500
+
+/** Teto de editais por execução, de `INGEST_MAX_EDITAIS` (inteiro maior que zero). */
+export function maxEditaisDoAmbiente(env: Record<string, string | undefined> = process.env): number {
+  const valor = env.INGEST_MAX_EDITAIS
+  if (!valor) return MAX_EDITAIS_PADRAO
+  const n = Number(valor)
+  if (!Number.isInteger(n) || n < 1) throw new Error(`INGEST_MAX_EDITAIS inválida: ${valor} (use um inteiro maior que zero).`)
+  return n
+}
+
+export const chaveDoScore = (empresaId: string, editalId: string) => `${empresaId}_${editalId}`
+
+const CAMPOS_EDITAL = ['objeto', 'descricao', 'orgao', 'uf', 'municipio', 'modalidade', 'segmento', 'valorEstimado', 'dataPublicacao', 'dataLimite'] as const
+const mesmoEdital = (a: Edital, b: Edital) => CAMPOS_EDITAL.every((c) => a[c] === b[c])
+const mesmoScore = (a: RegistroScore, b: RegistroScore) => a.nota === b.nota && a.faixa === b.faixa
+
+const zerado = (): Omit<ResultadoIngestao, 'recebidas' | 'ignoradas' | 'falhasPncp' | 'busca' | 'empresas'> => ({
+  foraDaJanela: 0,
+  descartadosPeloTeto: 0,
+  editaisLidos: 0,
+  editaisGravados: 0,
+  editaisSemMudanca: 0,
+  scoresLidos: 0,
+  scoresGravados: 0,
+  scoresSemMudanca: 0,
+  scoresRemovidos: 0,
+  leituras: 0,
+  escritas: 0,
+})
+
 /**
- * Busca no PNCP, grava os editais (globais) e recalcula o score de cada empresa para o lote.
+ * Lê os perfis, busca no PNCP só o que eles pedem, e grava só o que é novo ou mudou.
+ * 1. Perfis primeiro: o PNCP é consultado com a união das UFs e modalidades cadastradas (UF vazia = nacional).
+ *    Sem nenhuma empresa com perfil válido, nada é buscado nem gravado.
+ * 2. Editais que vencem antes do prazo mínimo de todos os perfis (a janela) não são gravados.
+ * 3. Teto de editais por execução: ficam os que servem a alguma empresa e, entre eles, os mais recentes.
+ * 4. Antes de gravar, lê o que já existe: edital ou score igual não é regravado e só se remove score que existe.
  * Idempotente: o id do edital vem do número de controle do PNCP e o do score é `empresa_edital`.
  */
 export async function executarIngestao(deps: DependenciasIngestao): Promise<ResultadoIngestao> {
   const agora = (deps.agora ?? (() => new Date()))()
-  const { contratacoes, falhas } = await deps.fonte(agora)
-
+  const maxEditais = deps.maxEditais ?? maxEditaisDoAmbiente()
   const ignoradas: Record<MotivoIgnorado, number> = { invalida: 0, modalidade: 0, sem_prazo: 0, sem_uf: 0, encerrada: 0 }
+
+  const todas = await deps.repo.empresas()
+  const empresas = todas.filter((e) => PerfilEntrada.safeParse(e.perfil).success)
+  if (empresas.length === 0) {
+    return { recebidas: 0, ignoradas, falhasPncp: [], busca: null, empresas: 0, ...zerado(), leituras: todas.length }
+  }
+
+  const { prazoMinimoDiasUteis, ...busca } = filtroDosPerfis(empresas.map((e) => e.perfil))
+  const { contratacoes, falhas } = await deps.fonte(agora, busca)
+
   const porId = new Map<string, Edital>()
   for (const bruta of contratacoes) {
     const r = normalizarContratacao(bruta, agora)
     if ('ignorada' in r) ignoradas[r.ignorada]++
     else porId.set(r.edital.id, r.edital)
   }
-  const editais = [...porId.values()]
-  await deps.repo.gravarEditais(editais)
 
-  const empresas = (await deps.repo.empresas()).filter((e) => PerfilEntrada.safeParse(e.perfil).success)
-  const scores: RegistroScore[] = []
-  const descartados: Array<{ empresaId: string; editalId: string }> = []
-  for (const empresa of empresas) {
-    for (const edital of editais) {
-      const r = calcularScore(empresa.perfil, edital, agora)
-      if (r.descartado) descartados.push({ empresaId: empresa.id, editalId: edital.id })
-      else scores.push({ empresaId: empresa.id, editalId: edital.id, nota: r.nota, faixa: r.faixa })
+  // Janela: o edital que vence antes do prazo mínimo de todos os perfis seria descartado para todas as empresas.
+  const hoje = diaBrasilia(agora)
+  const naJanela = [...porId.values()].filter((e) => diasUteisEntre(hoje, diaBrasilia(new Date(e.dataLimite))) >= prazoMinimoDiasUteis)
+  const foraDaJanela = porId.size - naJanela.length
+
+  // O score é calculado na memória (sem custo) para saber quais editais servem a alguma empresa.
+  const calculos = new Map<string, Map<string, ResultadoScore>>()
+  for (const edital of naJanela) {
+    calculos.set(edital.id, new Map(empresas.map((emp) => [emp.id, calcularScore(emp.perfil, edital, agora)])))
+  }
+  const serve = (e: Edital) => [...calculos.get(e.id)!.values()].some((r) => !r.descartado)
+
+  // Teto: primeiro os que servem a alguma empresa, depois os mais recentes e, por fim, o id (ordem estável).
+  const ordenados = [...naJanela].sort(
+    (a, b) => Number(serve(b)) - Number(serve(a)) || b.dataPublicacao.localeCompare(a.dataPublicacao) || a.id.localeCompare(b.id),
+  )
+  const editais = ordenados.slice(0, maxEditais)
+  const descartadosPeloTeto = ordenados.length - editais.length
+
+  // Compara com o que já está gravado: só escreve o que é novo ou mudou.
+  const editaisExistentes = await deps.repo.editaisExistentes(editais.map((e) => e.id))
+  const editaisAGravar = editais.filter((e) => {
+    const atual = editaisExistentes.get(e.id)
+    return !atual || !mesmoEdital(atual, e)
+  })
+
+  const pares: ParEmpresaEdital[] = editais.flatMap((e) => empresas.map((emp) => ({ empresaId: emp.id, editalId: e.id })))
+  const scoresExistentes = await deps.repo.scoresExistentes(pares)
+  const scoresAGravar: RegistroScore[] = []
+  const scoresARemover: ParEmpresaEdital[] = []
+  let scoresSemMudanca = 0
+  for (const par of pares) {
+    const r = calculos.get(par.editalId)!.get(par.empresaId)!
+    const atual = scoresExistentes.get(chaveDoScore(par.empresaId, par.editalId))
+    if (r.descartado) {
+      if (atual) scoresARemover.push(par)
+    } else {
+      const novo: RegistroScore = { ...par, nota: r.nota, faixa: r.faixa }
+      if (atual && mesmoScore(atual, novo)) scoresSemMudanca++
+      else scoresAGravar.push(novo)
     }
   }
-  await deps.repo.gravarScores(scores)
-  await deps.repo.removerScores(descartados)
+
+  // Editais antes dos scores: o score aponta para o edital.
+  if (editaisAGravar.length > 0) await deps.repo.gravarEditais(editaisAGravar)
+  if (scoresAGravar.length > 0) await deps.repo.gravarScores(scoresAGravar)
+  if (scoresARemover.length > 0) await deps.repo.removerScores(scoresARemover)
 
   return {
     recebidas: contratacoes.length,
-    editaisGravados: editais.length,
     ignoradas,
+    foraDaJanela,
+    descartadosPeloTeto,
     falhasPncp: falhas,
+    busca,
     empresas: empresas.length,
-    scoresGravados: scores.length,
-    scoresRemovidos: descartados.length,
+    editaisLidos: editais.length,
+    editaisGravados: editaisAGravar.length,
+    editaisSemMudanca: editais.length - editaisAGravar.length,
+    scoresLidos: pares.length,
+    scoresGravados: scoresAGravar.length,
+    scoresSemMudanca,
+    scoresRemovidos: scoresARemover.length,
+    leituras: todas.length + editais.length + pares.length,
+    escritas: editaisAGravar.length + scoresAGravar.length + scoresARemover.length,
   }
 }
