@@ -1,4 +1,4 @@
-import { getFirestore, Timestamp, type DocumentReference, type WriteBatch } from 'firebase-admin/firestore'
+import { getFirestore, type DocumentReference, type WriteBatch } from 'firebase-admin/firestore'
 import type { Edital } from '../dominio/edital.js'
 import type { PerfilDados } from '../perfil/schema.js'
 import type { EmpresaComPerfil, IngestaoRepo } from '../ingestao/servico.js'
@@ -53,7 +53,7 @@ export function ingestaoRepoFirestore(): IngestaoRepo {
 
 /**
  * Repositório para recálculo de scores após salvar o perfil (US08).
- * Consulta apenas editais com prazo aberto (dataLimite >= agora) usando o índice em firestore.indexes.json.
+ * Consulta apenas editais com prazo aberto (dataLimite >= agora).
  */
 export function recalculoRepoFirestore(): RecalculoRepo {
   iniciarFirebase()
@@ -63,7 +63,7 @@ export function recalculoRepoFirestore(): RecalculoRepo {
     async editaisAbertos(agora: Date) {
       const snap = await db
         .collection('editais')
-        .where('dataLimite', '>=', Timestamp.fromDate(agora))
+        .where('dataLimite', '>=', agora.toISOString())
         .get()
       return snap.docs.map((d) => ({ ...(d.data() as Omit<Edital, 'id'>), id: d.id }))
     },

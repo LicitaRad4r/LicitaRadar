@@ -1,13 +1,6 @@
 {
   "indexes": [
     {
-      "collectionGroup": "editais",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "dataLimite", "order": "ASCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "acompanhamentos",
       "queryScope": "COLLECTION",
       "fields": [
