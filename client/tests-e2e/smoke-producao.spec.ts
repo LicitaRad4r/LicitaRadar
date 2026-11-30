@@ -16,7 +16,7 @@ test.describe('Smoke de produção: login, feed, papel e saída', () => {
   test.skip(!process.env.WEB_URL || !EMAIL || !SENHA, 'Defina WEB_URL, SMOKE_EMAIL e SMOKE_SENHA.')
 
   test('SMOKE-01 o analista entra, vê o feed (editais ou o vazio correto), não vê Certidões e sai', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/login')
     await page.getByLabel('E-mail').fill(EMAIL!)
     await page.getByLabel('Senha').fill(SENHA!)
     await page.getByRole('button', { name: 'Entrar' }).click()
@@ -31,7 +31,6 @@ test.describe('Smoke de produção: login, feed, papel e saída', () => {
     const menu = page.getByRole('navigation', { name: 'Principal' })
     await expect(menu.getByRole('link', { name: 'Editais' })).toBeVisible()
     await expect(menu.getByRole('link', { name: 'Certidões' })).toHaveCount(0)
-
     // Saída: volta ao login.
     await page.getByRole('button', { name: 'Sair' }).click()
     await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible()
