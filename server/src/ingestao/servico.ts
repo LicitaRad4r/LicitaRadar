@@ -40,7 +40,7 @@ export interface ResultadoIngestao {
   descartadosPeloTeto: number
   /** Modalidades (e UFs) que falharam no PNCP (a ingestão segue com as demais). */
   falhasPncp: string[]
-  /** O que foi pedido ao PNCP, a partir dos perfis. `null` quando nenhuma empresa tem perfil válido (nada foi buscado). */
+  /** O que foi pedido ao PNCP, a partir dos perfis. `null` na busca nacional (padrão) e quando nenhuma empresa tem perfil válido com a busca por perfil ligada (nada foi buscado). */
   busca: { ufs: string[] | null; modalidades: number[] } | null
   empresas: number
   editaisLidos: number
@@ -61,7 +61,16 @@ export interface DependenciasIngestao {
   agora?: () => Date
   /** Teto de editais por execução. Padrão: `INGEST_MAX_EDITAIS` ou 500. */
   maxEditais?: number
+  /**
+   * Busca por perfil: o PNCP é consultado só com as UFs e modalidades dos perfis e editais que vencem antes do prazo mínimo
+   * dos perfis ficam de fora (janela). Desligada por padrão: a busca é nacional (todas as UFs e modalidades), para que o
+   * recálculo ao salvar o perfil (US08) já encontre editais de qualquer UF. Padrão: `INGEST_BUSCA_POR_PERFIL=true` liga.
+   */
+  buscaPorPerfil?: boolean
 }
+
+/** `INGEST_BUSCA_POR_PERFIL=true` liga a busca por perfil. Qualquer outro valor (ou nenhum) mantém a busca nacional. */
+export const buscaPorPerfilDoAmbiente = (env: Record<string, string | undefined> = process.env): boolean => env.INGEST_BUSCA_POR_PERFIL === 'true'
 
 /** Teto padrão de editais por execução (ADR-0007): com 500 editais e até 39 empresas, uma rodada por dia cabe nas 20 mil escritas/dia. */
 export const MAX_EDITAIS_PADRAO = 500
@@ -97,9 +106,10 @@ const zerado = (): Omit<ResultadoIngestao, 'recebidas' | 'ignoradas' | 'falhasPn
 
 /**
  * Lê os perfis, busca no PNCP só o que eles pedem, e grava só o que é novo ou mudou.
- * 1. Perfis primeiro: o PNCP é consultado com a união das UFs e modalidades cadastradas (UF vazia = nacional).
- *    Sem nenhuma empresa com perfil válido, nada é buscado nem gravado.
- * 2. Editais que vencem antes do prazo mínimo de todos os perfis (a janela) não são gravados.
+ * 1. Perfis primeiro (para calcular os scores). Por padrão a busca no PNCP é nacional. Com a busca por perfil ligada
+ *    (`buscaPorPerfil`), o PNCP é consultado com a união das UFs e modalidades dos perfis (UF vazia = nacional) e,
+ *    sem nenhuma empresa com perfil válido, nada é buscado nem gravado.
+ * 2. Só com a busca por perfil: editais que vencem antes do prazo mínimo de todos os perfis (a janela) não são gravados.
  * 3. Teto de editais por execução: ficam os que servem a alguma empresa e, entre eles, os mais recentes.
  * 4. Antes de gravar, lê o que já existe: edital ou score igual não é regravado e só se remove score que existe.
  * Idempotente: o id do edital vem do número de controle do PNCP e o do score é `empresa_edital`.
@@ -107,16 +117,20 @@ const zerado = (): Omit<ResultadoIngestao, 'recebidas' | 'ignoradas' | 'falhasPn
 export async function executarIngestao(deps: DependenciasIngestao): Promise<ResultadoIngestao> {
   const agora = (deps.agora ?? (() => new Date()))()
   const maxEditais = deps.maxEditais ?? maxEditaisDoAmbiente()
+  const porPerfil = deps.buscaPorPerfil ?? buscaPorPerfilDoAmbiente()
   const ignoradas: Record<MotivoIgnorado, number> = { invalida: 0, modalidade: 0, sem_prazo: 0, sem_uf: 0, encerrada: 0 }
 
   const todas = await deps.repo.empresas()
   const empresas = todas.filter((e) => PerfilEntrada.safeParse(e.perfil).success)
-  if (empresas.length === 0) {
+  // Busca por perfil sem nenhum perfil válido: não há o que pedir ao PNCP. Na busca nacional os editais entram mesmo assim.
+  if (empresas.length === 0 && porPerfil) {
     return { recebidas: 0, ignoradas, falhasPncp: [], busca: null, empresas: 0, ...zerado(), leituras: todas.length }
   }
 
-  const { prazoMinimoDiasUteis, ...busca } = filtroDosPerfis(empresas.map((e) => e.perfil))
-  const { contratacoes, falhas } = await deps.fonte(agora, busca)
+  const filtro = porPerfil ? filtroDosPerfis(empresas.map((e) => e.perfil)) : null
+  const busca = filtro ? { ufs: filtro.ufs, modalidades: filtro.modalidades } : null
+  const prazoMinimoDiasUteis = filtro?.prazoMinimoDiasUteis ?? 0
+  const { contratacoes, falhas } = await deps.fonte(agora, busca ?? undefined)
 
   const porId = new Map<string, Edital>()
   for (const bruta of contratacoes) {
@@ -127,7 +141,7 @@ export async function executarIngestao(deps: DependenciasIngestao): Promise<Resu
 
   // Janela: o edital que vence antes do prazo mínimo de todos os perfis seria descartado para todas as empresas.
   const hoje = diaBrasilia(agora)
-  const naJanela = [...porId.values()].filter((e) => diasUteisEntre(hoje, diaBrasilia(new Date(e.dataLimite))) >= prazoMinimoDiasUteis)
+  const naJanela = [...porId.values()].filter((e) => filtro === null || diasUteisEntre(hoje, diaBrasilia(new Date(e.dataLimite))) >= prazoMinimoDiasUteis)
   const foraDaJanela = porId.size - naJanela.length
 
   // O score é calculado na memória (sem custo) para saber quais editais servem a alguma empresa.
