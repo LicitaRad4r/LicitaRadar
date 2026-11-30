@@ -7,7 +7,8 @@ import type { Edital, RegistroScore } from '../../src/dominio/edital.js'
 import { criarFontePncp, opcoesPncpDoAmbiente } from '../../src/ingestao/cliente-pncp.js'
 import { contratacoesFixture, fonteFixture } from '../../src/ingestao/fixtures.js'
 import { dataComFuso, idDoEdital, normalizarContratacao } from '../../src/ingestao/pncp.js'
-import { executarIngestao, type IngestaoRepo, type ResultadoIngestao } from '../../src/ingestao/servico.js'
+import { buscaPorPerfilDoAmbiente, executarIngestao, MAX_EDITAIS_PADRAO, maxEditaisDoAmbiente, type IngestaoRepo, type ResultadoIngestao } from '../../src/ingestao/servico.js'
+import { PerfilEntrada, type PerfilDados } from '../../src/perfil/schema.js'
 import { EMPRESAS } from '../../src/seed/golden.js'
 import { auth } from './ajudantes.js'
 
@@ -202,6 +203,40 @@ describe('cliente do PNCP', () => {
     await expect(criarFontePncp({ modalidades: [6], tentativas: 1, fetchImpl: rede as unknown as typeof fetch, esperar: semEspera })(agora)).rejects.toThrow(/modalidade 6: sem resposta \(/)
   })
 
+  it('com filtro dos perfis: uma consulta por modalidade e por UF, com o parâmetro `uf`', async () => {
+    const urls: URL[] = []
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => (urls.push(new URL(String(url))), resposta(null, 204)))
+    await criarFontePncp({ fetchImpl: fetchImpl as unknown as typeof fetch, esperar: semEspera })(agora, { ufs: ['DF', 'GO'], modalidades: [6, 8] })
+    expect(urls.map((u) => `${u.searchParams.get('codigoModalidadeContratacao')}/${u.searchParams.get('uf')}`)).toEqual(['6/DF', '6/GO', '8/DF', '8/GO'])
+  })
+
+  it('com filtro nacional (ufs nulo): sem o parâmetro `uf`; só as modalidades pedidas (as do padrão do cliente não entram)', async () => {
+    const urls: URL[] = []
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => (urls.push(new URL(String(url))), resposta(null, 204)))
+    await criarFontePncp({ modalidades: [4, 5, 6, 8], fetchImpl: fetchImpl as unknown as typeof fetch, esperar: semEspera })(agora, { ufs: null, modalidades: [8] })
+    expect(urls).toHaveLength(1)
+    expect(urls[0]!.searchParams.get('codigoModalidadeContratacao')).toBe('8')
+    expect(urls[0]!.searchParams.has('uf')).toBe(false)
+  })
+
+  it('sem filtro, mantém o comportamento de antes (modalidades do padrão, sem `uf`)', async () => {
+    const urls: URL[] = []
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => (urls.push(new URL(String(url))), resposta(null, 204)))
+    await criarFontePncp({ fetchImpl: fetchImpl as unknown as typeof fetch, esperar: semEspera })(agora)
+    expect(urls.map((u) => u.searchParams.get('codigoModalidadeContratacao'))).toEqual(['4', '5', '6', '8'])
+    expect(urls.every((u) => !u.searchParams.has('uf'))).toBe(true)
+  })
+
+  it('a falha de uma UF indica modalidade e UF e não derruba as outras; se todas as consultas falham, dá erro', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => (new URL(String(url)).searchParams.get('uf') === 'GO' ? resposta({}, 500) : resposta(pagina2)))
+    const parcial = await criarFontePncp({ tentativas: 1, fetchImpl: fetchImpl as unknown as typeof fetch, esperar: semEspera })(agora, { ufs: ['DF', 'GO'], modalidades: [6] })
+    expect(parcial.contratacoes).toHaveLength(1)
+    expect(parcial.falhas).toEqual(['modalidade 6 (GO): HTTP 500'])
+
+    const ruim = vi.fn(async () => resposta({}, 500))
+    await expect(criarFontePncp({ tentativas: 1, fetchImpl: ruim as unknown as typeof fetch, esperar: semEspera })(agora, { ufs: ['DF', 'GO'], modalidades: [6] })).rejects.toThrow(/Nenhuma modalidade/)
+  })
+
   it('respeita o teto de páginas por modalidade', async () => {
     const infinita = vi.fn(async () => resposta({ ...pagina1, paginasRestantes: 99 }))
     const busca = await criarFontePncp({ modalidades: [6], maxPaginas: 3, fetchImpl: infinita as unknown as typeof fetch, esperar: semEspera })(agora)
@@ -210,34 +245,62 @@ describe('cliente do PNCP', () => {
   })
 })
 
-function repoMemoria() {
+/** Repositório em memória que também conta o que foi lido e escrito (a cota do Firestore é por documento). */
+function repoMemoria(empresas: Array<{ id: string; perfil: PerfilDados }> = EMPRESAS.map((e) => ({ id: e.id, perfil: e.perfil }))) {
   const editais = new Map<string, Edital>()
   const scores = new Map<string, RegistroScore>()
+  const chamadas = { editaisGravados: [] as string[], scoresGravados: [] as string[], scoresRemovidos: [] as string[], lidos: { editais: [] as string[], scores: [] as string[] } }
   const repo: IngestaoRepo = {
-    empresas: async () => EMPRESAS.map((e) => ({ id: e.id, perfil: e.perfil })),
-    gravarEditais: async (lista) => lista.forEach((e) => editais.set(e.id, e)),
-    gravarScores: async (lista) => lista.forEach((s) => scores.set(`${s.empresaId}_${s.editalId}`, s)),
-    removerScores: async (pares) => pares.forEach((p) => scores.delete(`${p.empresaId}_${p.editalId}`)),
+    empresas: async () => empresas,
+    editaisExistentes: async (ids) => {
+      chamadas.lidos.editais.push(...ids)
+      return new Map(ids.flatMap((id) => (editais.has(id) ? [[id, editais.get(id)!] as const] : [])))
+    },
+    scoresExistentes: async (pares) => {
+      const chaves = pares.map((p) => `${p.empresaId}_${p.editalId}`)
+      chamadas.lidos.scores.push(...chaves)
+      return new Map(chaves.flatMap((c) => (scores.has(c) ? [[c, scores.get(c)!] as const] : [])))
+    },
+    gravarEditais: async (lista) => lista.forEach((e) => (chamadas.editaisGravados.push(e.id), editais.set(e.id, e))),
+    gravarScores: async (lista) => lista.forEach((s) => (chamadas.scoresGravados.push(`${s.empresaId}_${s.editalId}`), scores.set(`${s.empresaId}_${s.editalId}`, s))),
+    removerScores: async (pares) =>
+      pares.forEach((p) => {
+        // O serviço só pode remover o que existe: apagar score inexistente também gasta escrita.
+        expect(scores.has(`${p.empresaId}_${p.editalId}`), 'removerScores só com score existente').toBe(true)
+        chamadas.scoresRemovidos.push(`${p.empresaId}_${p.editalId}`)
+        scores.delete(`${p.empresaId}_${p.editalId}`)
+      }),
   }
-  return { repo, editais, scores }
+  return { repo, editais, scores, chamadas }
 }
+
+const ID = (n: number) => `00394460000141-1-${String(n).padStart(6, '0')}-2026`
 
 describe('serviço de ingestão', () => {
   it('grava os editais e calcula o score de cada empresa; ignora e descarta o que não serve', async () => {
     const { repo, editais, scores } = repoMemoria()
-    const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
 
     expect(r).toEqual({
       recebidas: 10,
-      editaisGravados: 8,
       ignoradas: { invalida: 0, modalidade: 1, sem_prazo: 1, sem_uf: 0, encerrada: 0 },
+      foraDaJanela: 1, // 108: prazo de 1 dia útil, abaixo do mínimo (3) das duas empresas
+      descartadosPeloTeto: 0,
       falhasPncp: [],
+      busca: { ufs: ['DF', 'GO', 'RS'], modalidades: [6] },
       empresas: 2,
+      editaisLidos: 7,
+      editaisGravados: 7,
+      editaisSemMudanca: 0,
+      scoresLidos: 14, // 2 empresas × 7 editais
       scoresGravados: 6,
-      scoresRemovidos: 10, // 2 empresas × 8 editais − 6 pontuados
+      scoresSemMudanca: 0,
+      scoresRemovidos: 0, // nenhum descartado existia antes: nada para apagar
+      leituras: 2 + 7 + 14,
+      escritas: 7 + 6,
     })
-    expect(editais.size).toBe(8)
-    const nota = (empresa: string, n: number) => scores.get(`${empresa}_00394460000141-1-${String(n).padStart(6, '0')}-2026`)
+    expect(editais.size).toBe(7)
+    const nota = (empresa: string, n: number) => scores.get(`${empresa}_${ID(n)}`)
     // Empresa A (DF/GO, notebook/impressora): notebooks no DF = 100; TI em GO com notebook só na descrição = 75; RS fora da UF = 75.
     expect(nota('emp-a', 101)).toMatchObject({ nota: 100, faixa: 'alta' })
     expect(nota('emp-a', 102)).toMatchObject({ nota: 75, faixa: 'media' })
@@ -245,41 +308,229 @@ describe('serviço de ingestão', () => {
     // Empresa B (RS, só notebook): o do RS = 100; o do DF perde os 25 pontos de UF.
     expect(nota('emp-b', 103)).toMatchObject({ nota: 100, faixa: 'alta' })
     expect(nota('emp-b', 101)).toMatchObject({ nota: 75, faixa: 'media' })
-    // Descartados pelo funil: valor 10%+ acima (107), prazo curto (108), modalidade fora do perfil (104, 105), sem termo (106).
-    for (const n of [104, 105, 106, 107, 108]) {
+    // Descartados pelo funil: valor 10%+ acima (107), modalidade fora do perfil (104, 105), sem termo (106).
+    for (const n of [104, 105, 106, 107]) {
       expect(nota('emp-a', n), `emp-a ${n}`).toBeUndefined()
       expect(nota('emp-b', n), `emp-b ${n}`).toBeUndefined()
     }
+    expect(editais.has(ID(108))).toBe(false)
   })
 
-  it('é idempotente (rodar de novo não duplica) e remove o score de um edital que passou a ser descartado', async () => {
-    const { repo, editais, scores } = repoMemoria()
-    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
-    const antes = new Set(scores.keys())
-    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
-    expect(new Set(scores.keys())).toEqual(antes)
-    expect(editais.size).toBe(8)
+  it('segunda execução com os mesmos dados não grava nada (só lê)', async () => {
+    const { repo, chamadas } = repoMemoria()
+    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
+    const antes = structuredClone({ e: chamadas.editaisGravados, s: chamadas.scoresGravados, r: chamadas.scoresRemovidos })
+    const r2 = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
+
+    expect(chamadas.editaisGravados).toEqual(antes.e)
+    expect(chamadas.scoresGravados).toEqual(antes.s)
+    expect(chamadas.scoresRemovidos).toEqual(antes.r)
+    expect(r2).toMatchObject({ editaisGravados: 0, editaisSemMudanca: 7, scoresGravados: 0, scoresSemMudanca: 6, scoresRemovidos: 0, escritas: 0 })
+  })
+
+  it('edital alterado grava só ele; o score que deixa de servir é removido e o que continua igual não é regravado', async () => {
+    const { repo, editais, scores, chamadas } = repoMemoria()
+    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
+    chamadas.editaisGravados.length = chamadas.scoresGravados.length = chamadas.scoresRemovidos.length = 0
 
     // O edital 101 teve o valor corrigido para fora da faixa das duas empresas: o score antigo some.
     const alterado = contratacoesFixture(agora).map((c) => (c.numeroControlePNCP.includes('000101') ? { ...c, valorTotalEstimado: 900000 } : c))
-    await executarIngestao({ fonte: async () => ({ contratacoes: alterado, falhas: [] }), repo, agora: () => agora })
-    expect(scores.has('emp-a_00394460000141-1-000101-2026')).toBe(false)
-    expect(scores.has('emp-b_00394460000141-1-000101-2026')).toBe(false)
+    const r = await executarIngestao({ fonte: async () => ({ contratacoes: alterado, falhas: [] }), repo, agora: () => agora, buscaPorPerfil: true })
+
+    expect(chamadas.editaisGravados).toEqual([ID(101)])
+    expect(chamadas.scoresGravados).toEqual([])
+    expect(chamadas.scoresRemovidos.sort()).toEqual([`emp-a_${ID(101)}`, `emp-b_${ID(101)}`])
+    expect(scores.has(`emp-a_${ID(101)}`)).toBe(false)
+    expect(scores.has(`emp-b_${ID(101)}`)).toBe(false)
+    expect(editais.get(ID(101))?.valorEstimado).toBe(900000)
+    expect(r).toMatchObject({ editaisGravados: 1, editaisSemMudanca: 6, scoresGravados: 0, scoresSemMudanca: 4, scoresRemovidos: 2, escritas: 3 })
   })
 
-  it('repete o mesmo edital no lote sem duplicar e informa as falhas parciais do PNCP', async () => {
-    const { repo, editais } = repoMemoria()
+  it('só remove score que existe: descartado que nunca foi gravado não gera exclusão', async () => {
+    const { repo, chamadas } = repoMemoria()
+    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora }) // o mock falha se removerScores receber score inexistente
+    expect(chamadas.scoresRemovidos).toEqual([])
+  })
+
+  it('score com nota nova é regravado; o que tem a mesma nota e faixa não', async () => {
+    const { repo, scores, chamadas } = repoMemoria()
+    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    chamadas.scoresGravados.length = 0
+    scores.set(`emp-a_${ID(101)}`, { empresaId: 'emp-a', editalId: ID(101), nota: 10, faixa: 'baixa' }) // gravado com nota velha
+    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    expect(chamadas.scoresGravados).toEqual([`emp-a_${ID(101)}`])
+    expect(scores.get(`emp-a_${ID(101)}`)).toMatchObject({ nota: 100, faixa: 'alta' })
+  })
+
+  it('só lê os editais e scores do lote (nunca a coleção inteira) e não repete o mesmo edital', async () => {
+    const { repo, chamadas } = repoMemoria()
     const [a] = contratacoesFixture(agora)
     const r = await executarIngestao({ fonte: async () => ({ contratacoes: [a, a], falhas: ['modalidade 4: HTTP 500'] }), repo, agora: () => agora })
-    expect(editais.size).toBe(1)
-    expect(r).toMatchObject({ recebidas: 2, editaisGravados: 1, falhasPncp: ['modalidade 4: HTTP 500'] })
+    expect(chamadas.lidos.editais).toEqual([ID(101)])
+    expect(chamadas.lidos.scores.sort()).toEqual([`emp-a_${ID(101)}`, `emp-b_${ID(101)}`])
+    expect(r).toMatchObject({ recebidas: 2, editaisLidos: 1, editaisGravados: 1, falhasPncp: ['modalidade 4: HTTP 500'] })
   })
 
   it('empresa com perfil inválido é pulada, sem derrubar a ingestão', async () => {
-    const { repo } = repoMemoria()
-    const comInvalida: IngestaoRepo = { ...repo, empresas: async () => [{ id: 'emp-x', perfil: { ufs: ['xx'] } as never }, ...(await repo.empresas())] }
-    const r = await executarIngestao({ fonte: fonteFixture, repo: comInvalida, agora: () => agora })
+    const { repo } = repoMemoria([{ id: 'emp-x', perfil: { ufs: ['xx'] } as never }, ...EMPRESAS.map((e) => ({ id: e.id, perfil: e.perfil }))])
+    const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
     expect(r.empresas).toBe(2)
+    expect(r.busca?.ufs).toEqual(['DF', 'GO', 'RS']) // o perfil inválido não amplia a busca
+  })
+
+  describe('busca só o que os perfis pedem', () => {
+    const perfil = (o: Partial<PerfilDados>): PerfilDados => PerfilEntrada.parse({ termosChave: ['notebook'], ...o })
+    const vazia = async () => ({ contratacoes: [], falhas: [] })
+
+    it('passa à fonte a união das UFs e das modalidades dos perfis (concorrência vale 4 e 5)', async () => {
+      const { repo } = repoMemoria([
+        { id: 'a', perfil: perfil({ ufs: ['GO', 'DF'], modalidades: ['pregao_eletronico'] }) },
+        { id: 'b', perfil: perfil({ ufs: ['DF', 'RS'], modalidades: ['concorrencia', 'pregao_eletronico'] }) },
+      ])
+      const fonte = vi.fn(vazia)
+      const r = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
+      expect(fonte).toHaveBeenCalledWith(agora, { ufs: ['DF', 'GO', 'RS'], modalidades: [4, 5, 6] })
+      expect(r.busca).toEqual({ ufs: ['DF', 'GO', 'RS'], modalidades: [4, 5, 6] })
+    })
+
+    it('perfil sem UF é nacional: busca o país todo (sem lista de UFs); perfil sem modalidade aceita todas', async () => {
+      const { repo } = repoMemoria([
+        { id: 'a', perfil: perfil({ ufs: ['DF'], modalidades: ['dispensa'] }) },
+        { id: 'b', perfil: perfil({ ufs: [], modalidades: [] }) },
+      ])
+      const fonte = vi.fn(vazia)
+      await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
+      expect(fonte).toHaveBeenCalledWith(agora, { ufs: null, modalidades: [4, 5, 6, 8] })
+    })
+
+    it('sem nenhuma empresa com perfil válido não consulta o PNCP nem grava nada', async () => {
+      for (const empresas of [[], [{ id: 'x', perfil: { ufs: ['xx'] } as never }]]) {
+        const { repo, chamadas } = repoMemoria(empresas)
+        const fonte = vi.fn(vazia)
+        const r = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
+        expect(fonte).not.toHaveBeenCalled()
+        expect(chamadas.editaisGravados).toEqual([])
+        expect(r).toMatchObject({ recebidas: 0, empresas: 0, busca: null, escritas: 0 })
+      }
+    })
+
+    it('a janela de prazo vem do menor prazo mínimo dos perfis: só sai o que nenhuma empresa aceitaria', async () => {
+      const [, , , , , , , c108] = contratacoesFixture(agora) // 108 vence em 1 dia útil
+      const comMinimo = (m: number | null) => repoMemoria([{ id: 'a', perfil: perfil({ prazoMinimoDiasUteis: m }) }])
+      const rodar = async (empresas: ReturnType<typeof comMinimo>) => executarIngestao({ fonte: async () => ({ contratacoes: [c108], falhas: [] }), repo: empresas.repo, agora: () => agora, buscaPorPerfil: true })
+      expect(await rodar(comMinimo(null))).toMatchObject({ foraDaJanela: 1, editaisGravados: 0 }) // padrão: 3 dias úteis
+      expect(await rodar(comMinimo(2))).toMatchObject({ foraDaJanela: 1, editaisGravados: 0 })
+      expect(await rodar(comMinimo(1))).toMatchObject({ foraDaJanela: 0, editaisGravados: 1 }) // 1 dia útil basta
+      // Duas empresas: vale o menor mínimo (a que aceita 1 dia útil mantém o edital).
+      const duas = repoMemoria([{ id: 'a', perfil: perfil({ prazoMinimoDiasUteis: 5 }) }, { id: 'b', perfil: perfil({ prazoMinimoDiasUteis: 1 }) }])
+      expect(await rodar(duas)).toMatchObject({ foraDaJanela: 0, editaisGravados: 1 })
+    })
+  })
+
+  describe('busca nacional (padrão): sem busca por perfil nem janela de prazo', () => {
+    const perfilDF = PerfilEntrada.parse({ termosChave: ['notebook'], ufs: ['DF'], modalidades: ['pregao_eletronico'], prazoMinimoDiasUteis: 5 })
+    const vazia = async () => ({ contratacoes: [], falhas: [] })
+
+    it('não manda filtro à fonte: a busca é a nacional, mesmo com perfis que limitam UF e modalidade', async () => {
+      const { repo } = repoMemoria([{ id: 'a', perfil: perfilDF }])
+      const fonte = vi.fn(vazia)
+      const r = await executarIngestao({ fonte, repo, agora: () => agora })
+      expect(fonte).toHaveBeenCalledWith(agora, undefined)
+      expect(r.busca).toBeNull()
+    })
+
+    it('sem janela: edital que vence antes do prazo mínimo dos perfis também é gravado (o recálculo do perfil o encontra)', async () => {
+      const [, , , , , , , c108] = contratacoesFixture(agora) // 108 vence em 1 dia útil; o perfil pede 5
+      const { repo, chamadas } = repoMemoria([{ id: 'a', perfil: perfilDF }])
+      const r = await executarIngestao({ fonte: async () => ({ contratacoes: [c108], falhas: [] }), repo, agora: () => agora })
+      expect(r).toMatchObject({ foraDaJanela: 0, editaisGravados: 1 })
+      expect(chamadas.editaisGravados).toEqual([ID(108)])
+    })
+
+    it('sem nenhuma empresa ainda, os editais entram na base (a primeira empresa que salvar o perfil já vê o feed)', async () => {
+      const { repo, chamadas } = repoMemoria([])
+      const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+      expect(r).toMatchObject({ empresas: 0, editaisGravados: 8, scoresGravados: 0 })
+      expect(chamadas.editaisGravados).toHaveLength(8)
+    })
+
+    it('continua comparando antes de gravar: a segunda execução não escreve nada', async () => {
+      const { repo } = repoMemoria()
+      await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+      const r2 = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+      expect(r2).toMatchObject({ editaisGravados: 0, scoresGravados: 0, escritas: 0 })
+    })
+
+    it('INGEST_BUSCA_POR_PERFIL=true liga a busca por perfil; qualquer outro valor mantém a nacional', () => {
+      expect(buscaPorPerfilDoAmbiente({})).toBe(false)
+      expect(buscaPorPerfilDoAmbiente({ INGEST_BUSCA_POR_PERFIL: 'false' })).toBe(false)
+      expect(buscaPorPerfilDoAmbiente({ INGEST_BUSCA_POR_PERFIL: 'true' })).toBe(true)
+    })
+  })
+
+  describe('teto de editais por execução', () => {
+    const contratacao = (n: number, o: { termo?: boolean; diasAtras?: number } = {}) => ({
+      ...contratacoesFixture(agora)[0]!,
+      numeroControlePNCP: `00394460000141-1-${String(n).padStart(6, '0')}/2026`,
+      objetoCompra: o.termo === false ? 'Serviços de limpeza predial' : 'Aquisição de notebooks',
+      informacaoComplementar: o.termo === false ? '' : 'Notebooks para a rede de ensino.',
+      dataPublicacaoPncp: `2026-10-${String(30 - (o.diasAtras ?? 0)).padStart(2, '0')}T09:00:00`,
+    })
+    const comEmpresaA = () => repoMemoria([EMPRESAS[0]].map((e) => ({ id: e.id, perfil: e.perfil })))
+
+    it('respeita o teto: grava no máximo `maxEditais` e informa quantos ficaram de fora', async () => {
+      const { repo, editais } = comEmpresaA()
+      const lote = [1, 2, 3, 4, 5].map((n) => contratacao(n, { diasAtras: n }))
+      const r = await executarIngestao({ fonte: async () => ({ contratacoes: lote, falhas: [] }), repo, agora: () => agora, maxEditais: 3 })
+      expect(editais.size).toBe(3)
+      expect(r).toMatchObject({ recebidas: 5, editaisGravados: 3, descartadosPeloTeto: 2, scoresLidos: 3, escritas: 3 + 3 })
+    })
+
+    it('entre os editais, ficam primeiro os que servem a alguma empresa e depois os mais recentes', async () => {
+      const { repo, editais } = comEmpresaA()
+      const lote = [
+        contratacao(1, { termo: false, diasAtras: 0 }), // mais novo, mas não serve a ninguém
+        contratacao(2, { diasAtras: 5 }), // serve, antigo
+        contratacao(3, { diasAtras: 1 }), // serve, recente
+        contratacao(4, { termo: false, diasAtras: 2 }),
+      ]
+      await executarIngestao({ fonte: async () => ({ contratacoes: lote, falhas: [] }), repo, agora: () => agora, maxEditais: 3 })
+      // 2 e 3 (servem) e, das duas que não servem, a mais recente (1). O 4 fica de fora.
+      expect([...editais.keys()].sort()).toEqual([ID(1), ID(2), ID(3)])
+      expect(editais.has(ID(4))).toBe(false)
+    })
+
+    it('o teto não muda o que já está gravado: segunda rodada com o mesmo teto não grava nada', async () => {
+      const { repo, chamadas } = comEmpresaA()
+      const lote = [1, 2, 3, 4].map((n) => contratacao(n, { diasAtras: n }))
+      const fonte = async () => ({ contratacoes: lote, falhas: [] })
+      await executarIngestao({ fonte, repo, agora: () => agora, maxEditais: 2 })
+      const antes = chamadas.editaisGravados.length + chamadas.scoresGravados.length
+      const r = await executarIngestao({ fonte, repo, agora: () => agora, maxEditais: 2 })
+      expect(chamadas.editaisGravados.length + chamadas.scoresGravados.length).toBe(antes)
+      expect(r).toMatchObject({ escritas: 0, descartadosPeloTeto: 2 })
+    })
+
+    it('o padrão é 500 e `INGEST_MAX_EDITAIS` ajusta; valor inválido é recusado', () => {
+      expect(maxEditaisDoAmbiente({})).toBe(500)
+      expect(MAX_EDITAIS_PADRAO).toBe(500)
+      expect(maxEditaisDoAmbiente({ INGEST_MAX_EDITAIS: '120' })).toBe(120)
+      for (const ruim of ['0', '-1', 'abc', '1.5']) expect(() => maxEditaisDoAmbiente({ INGEST_MAX_EDITAIS: ruim })).toThrow(/INGEST_MAX_EDITAIS inválida/)
+    })
+
+    it('sem `maxEditais` na chamada, usa o ambiente', async () => {
+      const antes = process.env.INGEST_MAX_EDITAIS
+      process.env.INGEST_MAX_EDITAIS = '2'
+      try {
+        const { repo, editais } = comEmpresaA()
+        const lote = [1, 2, 3].map((n) => contratacao(n, { diasAtras: n }))
+        await executarIngestao({ fonte: async () => ({ contratacoes: lote, falhas: [] }), repo, agora: () => agora })
+        expect(editais.size).toBe(2)
+      } finally {
+        if (antes === undefined) delete process.env.INGEST_MAX_EDITAIS
+        else process.env.INGEST_MAX_EDITAIS = antes
+      }
+    })
   })
 })
 
@@ -287,7 +538,8 @@ describe('POST /jobs/ingestao-pncp (token do job)', () => {
   const TOKEN = 'token-do-job-com-bastante-entropia-0123456789'
   const usuarios: Record<string, Usuario> = { decisorA: { uid: 'u-dec-a', empresaId: 'emp-a', role: 'decisor' } }
   const resultado: ResultadoIngestao = {
-    recebidas: 1, editaisGravados: 1, ignoradas: { invalida: 0, modalidade: 0, sem_prazo: 0, sem_uf: 0, encerrada: 0 }, falhasPncp: [], empresas: 1, scoresGravados: 1, scoresRemovidos: 0,
+    recebidas: 1, ignoradas: { invalida: 0, modalidade: 0, sem_prazo: 0, sem_uf: 0, encerrada: 0 }, foraDaJanela: 0, descartadosPeloTeto: 0, falhasPncp: [], busca: { ufs: null, modalidades: [6] }, empresas: 1,
+    editaisLidos: 1, editaisGravados: 1, editaisSemMudanca: 0, scoresLidos: 1, scoresGravados: 1, scoresSemMudanca: 0, scoresRemovidos: 0, leituras: 3, escritas: 2,
   }
 
   function criar(opcoes: { tokenJob?: string | null; ingestao?: () => Promise<ResultadoIngestao>; linhas?: string[] } = {}) {
