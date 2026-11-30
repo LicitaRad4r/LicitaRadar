@@ -19,7 +19,7 @@ describe('Feed', () => {
   it('lista os 10 primeiros editais do mais para o menos aderente, com a faixa visível', async () => {
     abrirFeed()
 
-    expect(screen.getByText('Carregando oportunidades')).toBeVisible()
+    expect(await screen.findByText('Carregando oportunidades')).toBeVisible()
     await screen.findAllByRole('article')
 
     expect(editais()).toHaveLength(10)

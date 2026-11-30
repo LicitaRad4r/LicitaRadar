@@ -1,9 +1,11 @@
+import { Suspense } from 'react'
 import { LoaderCircle, LogOut } from 'lucide-react'
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { API_MOCK } from '@/services/config'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { chaves } from '@/lib/chaves'
 import { obterSaude } from '@/services/saude'
+import { AvisoDeServidorAcordando, Carregando } from '@/components/estado'
 import { useTratamentoDeAcesso } from '@/features/acesso/TratamentoDeAcesso'
 import { useSaidaPorInatividade } from '@/features/acesso/useSaidaPorInatividade'
 import { sessao, useSessao, type Usuario } from '@/lib/sessao'
@@ -126,8 +128,11 @@ export function Layout() {
           </div>
         </div>
       </header>
+      <AvisoDeServidorAcordando />
       <main className="mx-auto max-w-5xl px-4 py-8">
-        <Outlet />
+        <Suspense fallback={<Carregando linhas={3} rotulo="Abrindo a página" />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   )
