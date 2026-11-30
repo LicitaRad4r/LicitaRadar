@@ -18,12 +18,15 @@ import { rotasFeed } from './feed/rotas.js'
 import { rotasIngestao } from './ingestao/rotas.js'
 import type { ResultadoIngestao } from './ingestao/servico.js'
 import type { DefinirClaims, PerfilRepo } from './perfil/repositorio.js'
+import type { RecalculoRepo } from './perfil/recalculo.js'
 import { rotasPerfil } from './perfil/rotas.js'
 
 export interface Dependencias {
   verificarToken: VerificarToken
   definirClaims: DefinirClaims
   perfis: PerfilRepo
+  /** Recálculo de scores após salvar o perfil (US08). Sem ele, o PUT /v1/perfil só grava (testes legados). */
+  recalculo?: RecalculoRepo
   feed: FeedRepo
   certidoes: CertidaoRepo
   arquivos: ArmazenamentoArquivos
@@ -106,10 +109,15 @@ export function buildApp(deps: Dependencias): FastifyInstance {
     }
   })
   if (deps.ingestao) rotasIngestao(app, deps.ingestao)
+  const recalculo: RecalculoRepo = deps.recalculo ?? {
+    editaisAbertos: async () => [],
+    gravarScores: async () => {},
+    removerScores: async () => {},
+  }
   for (const prefix of PREFIXOS) {
     app.register(
       async (rotasDoPrefixo) => {
-        rotasPerfil(rotasDoPrefixo, deps.perfis, deps.definirClaims)
+        rotasPerfil(rotasDoPrefixo, deps.perfis, deps.definirClaims, recalculo, agora)
         rotasFeed(rotasDoPrefixo, deps.feed, agora)
         if (deps.detalheEdital) rotasEdital(rotasDoPrefixo, deps.detalheEdital)
         rotasCertidoes(rotasDoPrefixo, deps.certidoes, deps.arquivos, agora)

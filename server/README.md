@@ -100,6 +100,20 @@ No Windows/PowerShell, defina antes `$env:FIRESTORE_EMULATOR_HOST="127.0.0.1:808
 3. Na API hospedada: `INGEST_JOB_TOKEN`, `FIREBASE_SERVICE_ACCOUNT_JSON`/credenciais do Admin SDK e `GCLOUD_PROJECT`.
 4. Teste manual: *Actions → Ingestão PNCP → Run workflow*. A resposta traz o resumo (recebidas, editais gravados, ignoradas, scores).
 
+## Certidões: envio e armazenamento dos arquivos (US14 e US15)
+
+`POST /v1/certidoes` (multipart: `nome`, `arquivo`, `validade`) cria a certidão e `PUT /v1/certidoes/{id}/renovacao` troca o arquivo e a validade. Só o `decisor`; a empresa vem só do token. O arquivo é conferido pelo conteúdo (PDF, JPG ou PNG, até 5 MB) e guardado **primeiro**; o registro no Firestore vem depois. Se o armazenamento falha, nada é gravado e a resposta é `502`.
+
+A chave do arquivo é `certidoes/{empresaId}/{certidaoId}/{timestamp}.{ext}`. Os logs não trazem nome de arquivo, nome da certidão, empresa nem chave.
+
+| Variável | Para quê | Padrão |
+|---|---|---|
+| `SUPABASE_URL` | liga o armazenamento no Supabase Storage (ex.: `https://abc.supabase.co`). Sem ela, os arquivos ficam em disco local (`ARQUIVOS_DIR`, padrão `./.arquivos`) | (vazio) |
+| `SUPABASE_SERVICE_KEY` | chave de serviço, **só no servidor** (secret do Render). Obrigatória se `SUPABASE_URL` existe; sem ela o servidor não sobe | (vazio) |
+| `SUPABASE_BUCKET` | nome do bucket, que deve ser **privado** | `certidoes` |
+
+O disco do Render gratuito é apagado quando o serviço dorme ou reinicia: em produção, sem `SUPABASE_URL`, o servidor avisa no log e as certidões enviadas somem. O navegador nunca fala com o Supabase nem recebe a chave. Local e no CI continua o disco, sem nada a configurar. Testes: `tests/unit/certidoes-nova.test.ts` e `tests/unit/armazenamento-supabase.test.ts`.
+
 ## Acompanhamentos (Kanban, US20)
 Código em `src/acompanhamento` (regras, rotas, repositório) e `src/infra/firestore-acompanhamentos.ts`. Valem para `decisor` e `analista`; a empresa vem só do token.
 

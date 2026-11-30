@@ -2,10 +2,11 @@ import { buildApp } from './app.js'
 import { definirClaimsFirebase, perfilRepoFirestore, verificarTokenFirebase } from './infra/firebase.js'
 import { acompanhamentoRepoFirestore, editalLeituraFirestore } from './infra/firestore-acompanhamentos.js'
 import { armazenamentoLocal } from './infra/armazenamento-local.js'
+import { armazenamentoSupabase } from './infra/armazenamento-supabase.js'
 import { certidaoRepoFirestore } from './infra/firestore-certidoes.js'
 import { detalheEditalFirestore } from './infra/firestore-edital.js'
 import { feedRepoFirestore } from './infra/firestore-feed.js'
-import { ingestaoRepoFirestore } from './infra/firestore-ingestao.js'
+import { ingestaoRepoFirestore, recalculoRepoFirestore } from './infra/firestore-ingestao.js'
 import { verificarFirestore } from './infra/prontidao.js'
 import { criarFontePncp, opcoesPncpDoAmbiente } from './ingestao/cliente-pncp.js'
 import { fonteFixture } from './ingestao/fixtures.js'
@@ -28,15 +29,33 @@ const corsOrigens = (process.env.CORS_ORIGENS ?? 'http://localhost:5173')
   .map((o) => o.trim())
   .filter(Boolean)
 
+/**
+ * Onde ficam os arquivos das certidões: Supabase Storage (bucket privado) quando `SUPABASE_URL` existe; senão o disco
+ * local (computador e CI). O disco do Render gratuito é apagado quando o serviço dorme ou reinicia.
+ */
+function escolherArmazenamento() {
+  const url = process.env.SUPABASE_URL
+  if (!url) {
+    if (process.env.RENDER === 'true' || process.env.NODE_ENV === 'production') {
+      console.warn('SUPABASE_URL ausente: as certidões enviadas ficam no disco local e somem quando o serviço reinicia.')
+    }
+    return armazenamentoLocal()
+  }
+  const chaveServico = process.env.SUPABASE_SERVICE_KEY
+  if (!chaveServico) throw new Error('SUPABASE_URL definida sem SUPABASE_SERVICE_KEY.')
+  return armazenamentoSupabase({ url, chaveServico, bucket: process.env.SUPABASE_BUCKET || undefined })
+}
+
 const app = buildApp({
   corsOrigens,
   verificarToken: verificarTokenFirebase,
   definirClaims: definirClaimsFirebase,
   perfis: perfilRepoFirestore(),
+  recalculo: recalculoRepoFirestore(),
   feed: feedRepoFirestore(),
   detalheEdital: detalheEditalFirestore(),
   certidoes: certidaoRepoFirestore(),
-  arquivos: armazenamentoLocal(),
+  arquivos: escolherArmazenamento(),
   acompanhamentos: { repo: acompanhamentoRepoFirestore(), editais: editalLeituraFirestore() },
   tokenJob: process.env.INGEST_JOB_TOKEN,
   prontidao: verificarFirestore,
