@@ -4,8 +4,8 @@ import { ROTULO_FAIXA } from './rotulos'
 
 const ESTILO: Record<Faixa, { selo: string; nota: string }> = {
   alta: { selo: 'border-radar bg-radar-suave text-radar', nota: 'bg-radar text-white' },
-  media: { selo: 'border-radar/40 bg-background text-radar', nota: 'bg-radar/15 text-radar' },
-  baixa: { selo: 'border-border bg-background text-muted-foreground', nota: 'bg-muted text-muted-foreground' },
+  media: { selo: 'border-radar/40 bg-card text-radar', nota: 'bg-radar-suave text-radar' },
+  baixa: { selo: 'border-border bg-card text-muted-foreground', nota: 'bg-muted text-muted-foreground' },
 }
 
 /**

@@ -7,7 +7,11 @@
 
 @theme inline {
     --color-tinta: var(--tinta);
+    --color-tinta-clara: var(--tinta-clara);
+    --color-sinal: var(--sinal);
+    --color-sinal-escuro: var(--sinal-escuro);
     --color-radar: var(--radar);
+    --color-radar-claro: var(--radar-claro);
     --color-radar-suave: var(--radar-suave);
     --color-urgente: var(--urgente);
     --font-heading: var(--font-sans);
@@ -53,28 +57,35 @@
 }
 
 :root {
-    /* Identidade do LicitaRadar (mesmo azul e violeta do card do projeto) */
-    --tinta: #18233f;
+    /*
+     * Identidade do LicitaRadar (docs/architecture/frontend.md, seção Identidade visual).
+     * Todos os pares de texto e fundo usados passam no contraste AA.
+     */
+    --tinta: #111a33;
+    --tinta-clara: #1a2547;
+    --sinal: #34d58c;
+    --sinal-escuro: #0e7c4a;
     --radar: #6655b8;
+    --radar-claro: #a99cf2;
     --radar-suave: #ecebf8;
     --urgente: #b4441c;
-    --background: oklch(1 0 0);
+    --background: #f5f4ef;
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: #18233f;
+    --primary: #111a33;
     --primary-foreground: oklch(0.985 0 0);
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
+    --muted-foreground: #5b6170;
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
+    --border: #e4e2da;
+    --input: #d9d7cf;
     --ring: #6655b8;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
@@ -159,5 +170,56 @@
 @media (prefers-reduced-motion: reduce) {
     .animate-destaque {
         animation: none;
+    }
+}
+
+/* Landing: varredura do radar e a linha das etapas, que se desenha conforme a rolagem. */
+@theme {
+    --animate-varredura: varredura 6s linear infinite;
+
+    @keyframes varredura {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .animate-varredura {
+        animation: none;
+    }
+}
+
+@keyframes desenhar-linha {
+    from {
+        transform: scaleX(0);
+    }
+}
+
+@supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+        .linha-das-etapas {
+            transform-origin: left;
+            animation: desenhar-linha linear both;
+            animation-timeline: view();
+            animation-range: entry 30% cover 50%;
+        }
+    }
+}
+
+/* Abertura suave das perguntas frequentes, onde o navegador permite animar o <details>. */
+@media (prefers-reduced-motion: no-preference) {
+    :root {
+        interpolate-size: allow-keywords;
+    }
+    details.pergunta::details-content {
+        block-size: 0;
+        overflow: hidden;
+        transition:
+            block-size 0.25s ease,
+            content-visibility 0.25s allow-discrete;
+    }
+    details.pergunta[open]::details-content {
+        block-size: auto;
     }
 }

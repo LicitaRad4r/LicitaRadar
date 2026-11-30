@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate, type Location } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { Logo } from '@/components/marca/Logo'
 import { ErroDeLogin, sessao, useSessao } from '@/lib/sessao'
 import { cn } from '@/lib/utils'
 import { API_MOCK } from '@/services/config'
@@ -42,10 +43,16 @@ export function PaginaLogin() {
   return (
     <div className="grid min-h-svh bg-background md:grid-cols-[1fr_minmax(0,28rem)]">
       <aside className="flex flex-col justify-between bg-tinta p-8 text-white md:p-12">
-        <p className="text-lg font-semibold tracking-tight">LicitaRadar</p>
+        {/* Link comum: a apresentação roda fora do router (main.tsx). */}
+        <a
+          href="/"
+          className="self-start rounded-md outline-none focus-visible:ring-3 focus-visible:ring-white/50"
+        >
+          <Logo fundo="escuro" />
+        </a>
         <div className="my-10 space-y-3 md:my-0">
           <p className="max-w-md text-3xl leading-tight font-semibold tracking-tight md:text-4xl">
-            A oportunidade certa, antes do prazo.
+            A oportunidade certa, <span className="text-sinal">antes do prazo.</span>
           </p>
           <p className="max-w-md text-white/70">
             Editais do PNCP ranqueados pelo perfil da sua empresa e as certidões de habilitação sempre em dia.

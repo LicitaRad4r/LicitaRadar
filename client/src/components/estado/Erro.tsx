@@ -16,7 +16,7 @@ export function Erro({ erro, aoTentarDeNovo, titulo = 'Não foi possível carreg
   return (
     <div
       role="alert"
-      className="flex flex-col items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-8 text-center"
+      className="flex flex-col items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 p-8 text-center"
     >
       <AlertTriangle aria-hidden className="size-8 text-destructive" />
       <p className="font-medium">{titulo}</p>

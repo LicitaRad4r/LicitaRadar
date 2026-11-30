@@ -1,41 +1,19 @@
 import { StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import App from './App.tsx'
-import { configurarToken } from '@/services/http'
-import { Provedores } from '@/components/Provedores'
-import { configurarSessao, sessao } from '@/lib/sessao'
-import { ErroDeConfiguracao } from '@/lib/configFirebase'
-import { PaginaSemConfiguracao } from '@/features/acesso/PaginaSemConfiguracao'
+import { temSessaoLembrada } from '@/lib/sessaoLembrada'
+import { PaginaApresentacao } from '@/features/apresentacao/PaginaApresentacao'
+
+const raiz = createRoot(document.getElementById('root')!)
 
 function desenhar(conteudo: ReactNode) {
-  createRoot(document.getElementById('root')!).render(<StrictMode>{conteudo}</StrictMode>)
+  raiz.render(<StrictMode>{conteudo}</StrictMode>)
 }
 
-async function iniciar() {
-  // A comparação direta com a variável (sem passar pelo API_MOCK) deixa o Vite trocá-la por true ou false
-  // no build e descartar o import do mock no build de produção.
-  if (import.meta.env.VITE_API_MOCK === 'true') {
-    const [{ worker }, { criarSessaoMock }] = await Promise.all([import('./mocks/browser'), import('./mocks/sessao')])
-    await worker.start({ onUnhandledFrame: 'bypass' })
-    configurarSessao(criarSessaoMock())
-  } else {
-    try {
-      const { sessaoFirebase } = await import('@/lib/firebase')
-      configurarSessao(sessaoFirebase)
-    } catch (erro) {
-      if (!(erro instanceof ErroDeConfiguracao)) throw erro
-      desenhar(<PaginaSemConfiguracao faltando={erro.faltando} />)
-      return
-    }
-  }
-  configurarToken(sessao.token, sessao.renovar)
-
-  desenhar(
-    <Provedores>
-      <App />
-    </Provedores>,
-  )
+// Visitante na raiz vê a apresentação, que abre sem o Firebase e sem as telas internas.
+// Quem já entrou neste navegador segue direto para o feed.
+if (window.location.pathname === '/' && !temSessaoLembrada()) {
+  desenhar(<PaginaApresentacao />)
+} else {
+  void import('./iniciarAplicacao').then(({ iniciarAplicacao }) => iniciarAplicacao(desenhar))
 }
-
-void iniciar()
