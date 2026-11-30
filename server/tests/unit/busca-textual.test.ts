@@ -97,7 +97,7 @@ describe('filtro q do feed', () => {
   const editais = [edital('esc', 'Compra de material de escritório'), edital('nb', 'Aquisição de notebooks'), edital('ag', 'Aguardar entrega do lote')]
   const scores: RegistroScore[] = editais.map((e) => ({ empresaId: 'emp-a', editalId: e.id, nota: 80, faixa: 'alta' }))
   const repo = { editais: async () => editais, scores: async () => scores }
-  const ids = async (q: string) => (await montarFeed(repo, 'emp-a', ConsultaFeed.parse({ q }))).itens.map((i) => i.id).sort()
+  const ids = async (q: string) => (await montarFeed(repo, 'emp-a', ConsultaFeed.parse({ q }), agora)).itens.map((i) => i.id).sort()
 
   it('"material de escritório" acha só o edital certo (o "de" não ajuda ninguém)', async () => {
     expect(await ids('material de escritório')).toEqual(['esc'])
