@@ -7,7 +7,7 @@ import type { Edital, RegistroScore } from '../../src/dominio/edital.js'
 import { criarFontePncp, opcoesPncpDoAmbiente } from '../../src/ingestao/cliente-pncp.js'
 import { contratacoesFixture, fonteFixture } from '../../src/ingestao/fixtures.js'
 import { dataComFuso, idDoEdital, normalizarContratacao } from '../../src/ingestao/pncp.js'
-import { executarIngestao, MAX_EDITAIS_PADRAO, maxEditaisDoAmbiente, type IngestaoRepo, type ResultadoIngestao } from '../../src/ingestao/servico.js'
+import { buscaPorPerfilDoAmbiente, executarIngestao, MAX_EDITAIS_PADRAO, maxEditaisDoAmbiente, type IngestaoRepo, type ResultadoIngestao } from '../../src/ingestao/servico.js'
 import { PerfilEntrada, type PerfilDados } from '../../src/perfil/schema.js'
 import { EMPRESAS } from '../../src/seed/golden.js'
 import { auth } from './ajudantes.js'
@@ -279,7 +279,7 @@ const ID = (n: number) => `00394460000141-1-${String(n).padStart(6, '0')}-2026`
 describe('serviço de ingestão', () => {
   it('grava os editais e calcula o score de cada empresa; ignora e descarta o que não serve', async () => {
     const { repo, editais, scores } = repoMemoria()
-    const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
 
     expect(r).toEqual({
       recebidas: 10,
@@ -318,9 +318,9 @@ describe('serviço de ingestão', () => {
 
   it('segunda execução com os mesmos dados não grava nada (só lê)', async () => {
     const { repo, chamadas } = repoMemoria()
-    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
     const antes = structuredClone({ e: chamadas.editaisGravados, s: chamadas.scoresGravados, r: chamadas.scoresRemovidos })
-    const r2 = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    const r2 = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
 
     expect(chamadas.editaisGravados).toEqual(antes.e)
     expect(chamadas.scoresGravados).toEqual(antes.s)
@@ -330,12 +330,12 @@ describe('serviço de ingestão', () => {
 
   it('edital alterado grava só ele; o score que deixa de servir é removido e o que continua igual não é regravado', async () => {
     const { repo, editais, scores, chamadas } = repoMemoria()
-    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
     chamadas.editaisGravados.length = chamadas.scoresGravados.length = chamadas.scoresRemovidos.length = 0
 
     // O edital 101 teve o valor corrigido para fora da faixa das duas empresas: o score antigo some.
     const alterado = contratacoesFixture(agora).map((c) => (c.numeroControlePNCP.includes('000101') ? { ...c, valorTotalEstimado: 900000 } : c))
-    const r = await executarIngestao({ fonte: async () => ({ contratacoes: alterado, falhas: [] }), repo, agora: () => agora })
+    const r = await executarIngestao({ fonte: async () => ({ contratacoes: alterado, falhas: [] }), repo, agora: () => agora, buscaPorPerfil: true })
 
     expect(chamadas.editaisGravados).toEqual([ID(101)])
     expect(chamadas.scoresGravados).toEqual([])
@@ -373,7 +373,7 @@ describe('serviço de ingestão', () => {
 
   it('empresa com perfil inválido é pulada, sem derrubar a ingestão', async () => {
     const { repo } = repoMemoria([{ id: 'emp-x', perfil: { ufs: ['xx'] } as never }, ...EMPRESAS.map((e) => ({ id: e.id, perfil: e.perfil }))])
-    const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+    const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora, buscaPorPerfil: true })
     expect(r.empresas).toBe(2)
     expect(r.busca?.ufs).toEqual(['DF', 'GO', 'RS']) // o perfil inválido não amplia a busca
   })
@@ -388,7 +388,7 @@ describe('serviço de ingestão', () => {
         { id: 'b', perfil: perfil({ ufs: ['DF', 'RS'], modalidades: ['concorrencia', 'pregao_eletronico'] }) },
       ])
       const fonte = vi.fn(vazia)
-      const r = await executarIngestao({ fonte, repo, agora: () => agora })
+      const r = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
       expect(fonte).toHaveBeenCalledWith(agora, { ufs: ['DF', 'GO', 'RS'], modalidades: [4, 5, 6] })
       expect(r.busca).toEqual({ ufs: ['DF', 'GO', 'RS'], modalidades: [4, 5, 6] })
     })
@@ -399,7 +399,7 @@ describe('serviço de ingestão', () => {
         { id: 'b', perfil: perfil({ ufs: [], modalidades: [] }) },
       ])
       const fonte = vi.fn(vazia)
-      await executarIngestao({ fonte, repo, agora: () => agora })
+      await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
       expect(fonte).toHaveBeenCalledWith(agora, { ufs: null, modalidades: [4, 5, 6, 8] })
     })
 
@@ -407,7 +407,7 @@ describe('serviço de ingestão', () => {
       for (const empresas of [[], [{ id: 'x', perfil: { ufs: ['xx'] } as never }]]) {
         const { repo, chamadas } = repoMemoria(empresas)
         const fonte = vi.fn(vazia)
-        const r = await executarIngestao({ fonte, repo, agora: () => agora })
+        const r = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
         expect(fonte).not.toHaveBeenCalled()
         expect(chamadas.editaisGravados).toEqual([])
         expect(r).toMatchObject({ recebidas: 0, empresas: 0, busca: null, escritas: 0 })
@@ -417,13 +417,54 @@ describe('serviço de ingestão', () => {
     it('a janela de prazo vem do menor prazo mínimo dos perfis: só sai o que nenhuma empresa aceitaria', async () => {
       const [, , , , , , , c108] = contratacoesFixture(agora) // 108 vence em 1 dia útil
       const comMinimo = (m: number | null) => repoMemoria([{ id: 'a', perfil: perfil({ prazoMinimoDiasUteis: m }) }])
-      const rodar = async (empresas: ReturnType<typeof comMinimo>) => executarIngestao({ fonte: async () => ({ contratacoes: [c108], falhas: [] }), repo: empresas.repo, agora: () => agora })
+      const rodar = async (empresas: ReturnType<typeof comMinimo>) => executarIngestao({ fonte: async () => ({ contratacoes: [c108], falhas: [] }), repo: empresas.repo, agora: () => agora, buscaPorPerfil: true })
       expect(await rodar(comMinimo(null))).toMatchObject({ foraDaJanela: 1, editaisGravados: 0 }) // padrão: 3 dias úteis
       expect(await rodar(comMinimo(2))).toMatchObject({ foraDaJanela: 1, editaisGravados: 0 })
       expect(await rodar(comMinimo(1))).toMatchObject({ foraDaJanela: 0, editaisGravados: 1 }) // 1 dia útil basta
       // Duas empresas: vale o menor mínimo (a que aceita 1 dia útil mantém o edital).
       const duas = repoMemoria([{ id: 'a', perfil: perfil({ prazoMinimoDiasUteis: 5 }) }, { id: 'b', perfil: perfil({ prazoMinimoDiasUteis: 1 }) }])
       expect(await rodar(duas)).toMatchObject({ foraDaJanela: 0, editaisGravados: 1 })
+    })
+  })
+
+  describe('busca nacional (padrão): sem busca por perfil nem janela de prazo', () => {
+    const perfilDF = PerfilEntrada.parse({ termosChave: ['notebook'], ufs: ['DF'], modalidades: ['pregao_eletronico'], prazoMinimoDiasUteis: 5 })
+    const vazia = async () => ({ contratacoes: [], falhas: [] })
+
+    it('não manda filtro à fonte: a busca é a nacional, mesmo com perfis que limitam UF e modalidade', async () => {
+      const { repo } = repoMemoria([{ id: 'a', perfil: perfilDF }])
+      const fonte = vi.fn(vazia)
+      const r = await executarIngestao({ fonte, repo, agora: () => agora })
+      expect(fonte).toHaveBeenCalledWith(agora, undefined)
+      expect(r.busca).toBeNull()
+    })
+
+    it('sem janela: edital que vence antes do prazo mínimo dos perfis também é gravado (o recálculo do perfil o encontra)', async () => {
+      const [, , , , , , , c108] = contratacoesFixture(agora) // 108 vence em 1 dia útil; o perfil pede 5
+      const { repo, chamadas } = repoMemoria([{ id: 'a', perfil: perfilDF }])
+      const r = await executarIngestao({ fonte: async () => ({ contratacoes: [c108], falhas: [] }), repo, agora: () => agora })
+      expect(r).toMatchObject({ foraDaJanela: 0, editaisGravados: 1 })
+      expect(chamadas.editaisGravados).toEqual([ID(108)])
+    })
+
+    it('sem nenhuma empresa ainda, os editais entram na base (a primeira empresa que salvar o perfil já vê o feed)', async () => {
+      const { repo, chamadas } = repoMemoria([])
+      const r = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+      expect(r).toMatchObject({ empresas: 0, editaisGravados: 8, scoresGravados: 0 })
+      expect(chamadas.editaisGravados).toHaveLength(8)
+    })
+
+    it('continua comparando antes de gravar: a segunda execução não escreve nada', async () => {
+      const { repo } = repoMemoria()
+      await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+      const r2 = await executarIngestao({ fonte: fonteFixture, repo, agora: () => agora })
+      expect(r2).toMatchObject({ editaisGravados: 0, scoresGravados: 0, escritas: 0 })
+    })
+
+    it('INGEST_BUSCA_POR_PERFIL=true liga a busca por perfil; qualquer outro valor mantém a nacional', () => {
+      expect(buscaPorPerfilDoAmbiente({})).toBe(false)
+      expect(buscaPorPerfilDoAmbiente({ INGEST_BUSCA_POR_PERFIL: 'false' })).toBe(false)
+      expect(buscaPorPerfilDoAmbiente({ INGEST_BUSCA_POR_PERFIL: 'true' })).toBe(true)
     })
   })
 
