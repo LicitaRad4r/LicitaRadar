@@ -120,9 +120,9 @@ describe('Feed', () => {
   })
 
   it.each([
-    ['sem_editais', 0, 'Ainda não há editais ingeridos'],
-    ['todos_descartados', 24, 'Nenhum edital combina com o perfil da sua empresa'],
-  ] as const)('lista vazia por %s: mostra a mensagem certa, sem Limpar filtros', async (motivoVazio, totalIngeridos, mensagem) => {
+    ['CT-FEED-006', 'sem_editais', 0, 'Ainda não há editais ingeridos'],
+    ['CT-FEED-007', 'todos_descartados', 24, 'Nenhum edital combina com o perfil da sua empresa'],
+  ] as const)('%s: lista vazia por %s mostra a mensagem certa, sem Limpar filtros', async (_ct, motivoVazio, totalIngeridos, mensagem) => {
     servidor.use(
       http.get(`${API_URL}/v1/feed`, () =>
         HttpResponse.json({ itens: [], page: 1, pageSize: 10, total: 0, totalIngeridos, motivoVazio }),
@@ -132,6 +132,37 @@ describe('Feed', () => {
 
     expect(await screen.findByText(mensagem)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Limpar filtros/ })).not.toBeInTheDocument()
+  })
+
+  it('CT-FEED-005: o carregamento aparece antes da lista e some quando os editais chegam', async () => {
+    let liberar!: () => void
+    const pronta = new Promise<void>((resolve) => (liberar = resolve))
+    servidor.use(
+      http.get(`${API_URL}/v1/feed`, async () => {
+        await pronta
+        return HttpResponse.json({
+          itens: [
+            {
+              id: 'e-1', titulo: 'Edital de teste', orgao: 'Órgão', uf: 'DF', municipio: 'Brasília',
+              modalidade: 'pregao_eletronico', prazo: '2099-01-01T12:00:00-03:00', valorEstimado: 1000,
+              dataPublicacao: '2026-11-01T12:00:00-03:00', score: 90, faixa: 'alta',
+            },
+          ],
+          page: 1, pageSize: 10, total: 1, totalIngeridos: 1, motivoVazio: null,
+        })
+      }),
+    )
+    abrirFeed()
+
+    // Enquanto a requisição está pendente: aviso de carregamento visível e nenhuma lista.
+    const carregando = screen.getByText('Carregando oportunidades').closest('[role="status"]')!
+    expect(carregando).toHaveTextContent('Carregando oportunidades')
+    expect(carregando).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryAllByRole('article')).toHaveLength(0)
+
+    liberar()
+    expect(await screen.findAllByRole('article')).toHaveLength(1)
+    expect(screen.queryByText('Carregando oportunidades')).not.toBeInTheDocument()
   })
 
   it('mostra as três faixas de aderência do contrato', async () => {

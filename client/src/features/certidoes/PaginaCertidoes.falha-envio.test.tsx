@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { API_URL } from '@/services/config'
 import { hojeEmBrasilia, somarDias } from '@/lib/datas'
+import { calcularCertidao } from '@/mocks/dados'
 import { servidor } from '@/mocks/servidor'
 import { rotas } from '@/routes/rotas'
 import { renderizar } from '@/testes/utils'
@@ -40,7 +41,21 @@ describe('Certidões: falha no envio da renovação', () => {
     expect(nomesEm(grupo(/Precisam de atenção/))).toContain('CRF do FGTS')
   })
 
-  // CT-CERT-008: depende de decisão do produto sobre o texto "Todas as certidões estão em dia".
-  // Hoje a tela só mostra o grupo "Em dia"; a mensagem do plano não existe no código.
-  it.todo('CT-CERT-008: com todas as certidões em dia (31 dias ou mais), a tela mostra "Todas as certidões estão em dia"')
+  it('CT-CERT-008: com todas as certidões em dia (31 dias ou mais), o painel de alertas mostra "Todas as certidões estão em dia"', async () => {
+    const hoje = hojeEmBrasilia()
+    const itens = [
+      { id: 'c-1', nome: 'Em dia (31)', validade: somarDias(hoje, 31) },
+      { id: 'c-2', nome: 'Em dia (180)', validade: somarDias(hoje, 180) },
+    ].map(calcularCertidao)
+    servidor.use(http.get(`${API_URL}/v1/certidoes`, () => HttpResponse.json({ itens })))
+
+    const router = createMemoryRouter(rotas, { initialEntries: ['/certidoes'] })
+    renderizar(<RouterProvider router={router} />)
+    await screen.findByRole('heading', { name: 'Em dia (2)' })
+
+    // Nenhum item de alerta (0 itens em risco) e a mensagem do plano no lugar deles.
+    const alertas = grupo(/Precisam de atenção/)
+    expect(within(alertas).queryAllByRole('heading', { level: 3 })).toHaveLength(0)
+    expect(within(alertas).getByText('Todas as certidões estão em dia.')).toBeInTheDocument()
+  })
 })

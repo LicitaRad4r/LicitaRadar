@@ -39,10 +39,93 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            client
       - name: Verificar front e API
         env:
           WEB_URL: ${{ inputs.web_url || vars.WEB_URL }}
           API_URL: ${{ inputs.api_url || vars.API_URL }}
         run: bash scripts/smoke-test.sh
+
+      # Smoke E2E (CP4/C14): entra de verdade, olha o feed e sai. Só leitura.
+      # Secrets: SMOKE_EMAIL e SMOKE_SENHA (analista da empresa A, criada pelo seed:prod).
+      # Para testar o alarme: rode à mão (workflow_dispatch) com SMOKE_SENHA errada; o job deve ficar vermelho.
+      - name: Conferir os secrets do smoke
+        env:
+          SMOKE_EMAIL: ${{ secrets.SMOKE_EMAIL }}
+          SMOKE_SENHA: ${{ secrets.SMOKE_SENHA }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SMOKE_EMAIL" ] || [ -z "$SMOKE_SENHA" ]; then
+            echo "::error title=Smoke E2E sem credenciais::Crie os secrets SMOKE_EMAIL e SMOKE_SENHA."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+        working-directory: client
+      - run: npx playwright install --with-deps chromium
+        working-directory: client
+      - name: Smoke E2E (login, feed, papel, saída)
+        working-directory: client
+        env:
+          WEB_URL: ${{ inputs.web_url || vars.WEB_URL }}
+          SMOKE_EMAIL: ${{ secrets.SMOKE_EMAIL }}
+          SMOKE_SENHA: ${{ secrets.SMOKE_SENHA }}
+        run: npx playwright test -c playwright.smoke.config.ts
+      - name: Publicar o relatório do smoke
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-e2e
+          path: |
+            client/reports/
+            client/test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Autorização contra a URL publicada. Job separado: não faz parte do check obrigatório do smoke.
+  # Só roda os testes @seguranca de api-real.spec.ts, que são de leitura (a suíte do kanban cria e apaga
+  # registros e fica para rodar à mão, de propósito).
+  autorizacao:
+    name: autorização na API publicada
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: smoke
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: client
+      - name: Conferir os secrets
+        env:
+          E2E_SENHA: ${{ secrets.SMOKE_SENHA_SEED }}
+          FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$E2E_SENHA" ] || [ -z "$FIREBASE_API_KEY" ]; then
+            echo "::error title=Autorização sem credenciais::Crie o secret SMOKE_SENHA_SEED (senha do seed de produção) e a variável VITE_FIREBASE_API_KEY."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+        working-directory: client
+      - run: npx playwright install --with-deps chromium
+        working-directory: client
+      - name: Testes de autorização (@seguranca, só leitura)
+        working-directory: client
+        env:
+          API_URL: ${{ vars.API_URL }}
+          WEB_URL: ${{ vars.WEB_URL }}
+          E2E_SENHA: ${{ secrets.SMOKE_SENHA_SEED }}
+          FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+        run: npx playwright test -c playwright.api-real.config.ts api-real.spec.ts --grep @seguranca --timeout=120000 --reporter=list
  
