@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { registrarAtividade } from './inatividade'
+import { lembrarSessao } from './sessaoLembrada'
 
 export type Papel = 'decisor' | 'analista'
 
@@ -49,7 +50,7 @@ function publicar(novo: Estado) {
   ouvintes.forEach((ouvinte) => ouvinte())
 }
 
-/** Escolhe o provedor de sessão. Chamado uma vez no main.tsx (e nos testes). */
+/** Escolhe o provedor de sessão. Chamado uma vez no iniciarAplicacao.tsx (e nos testes). */
 export function configurarSessao(novo: ProvedorSessao) {
   pararDeOuvir?.()
   provedor = novo
@@ -58,12 +59,13 @@ export function configurarSessao(novo: ProvedorSessao) {
   pararDeOuvir = novo.observar((usuario) => {
     // Entrou de novo: o aviso de sessão expirada não vale mais.
     if (usuario) motivoDaSaida = undefined
+    lembrarSessao(usuario !== null)
     publicar({ carregando: false, usuario, motivoDaSaida })
   })
 }
 
 function exigirProvedor() {
-  if (!provedor) throw new Error('Sessão não configurada: chame configurarSessao no main.tsx.')
+  if (!provedor) throw new Error('Sessão não configurada: chame configurarSessao no iniciarAplicacao.tsx.')
   return provedor
 }
 

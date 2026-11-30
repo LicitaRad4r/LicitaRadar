@@ -11,7 +11,7 @@ let renovarToken: () => Promise<void> = async () => {}
 
 /**
  * Define de onde vem o token enviado em `Authorization: Bearer`, e como forçar um token novo.
- * Chamado uma vez no main.tsx com a sessão (Firebase Auth ou simulada); nos testes pode ser trocado.
+ * Chamado uma vez no iniciarAplicacao.tsx com a sessão (Firebase Auth ou simulada); nos testes pode ser trocado.
  */
 export function configurarToken(obter: ObterToken, renovar: () => Promise<void> = async () => {}) {
   obterToken = obter
