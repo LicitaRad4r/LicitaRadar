@@ -133,6 +133,12 @@ A chave do arquivo é `certidoes/{empresaId}/{certidaoId}/{timestamp}.{ext}`. Os
 
 O disco do Render gratuito é apagado quando o serviço dorme ou reinicia: em produção, sem `SUPABASE_URL`, o servidor avisa no log e as certidões enviadas somem. O navegador nunca fala com o Supabase nem recebe a chave. Local e no CI continua o disco, sem nada a configurar. Testes: `tests/unit/certidoes-nova.test.ts` e `tests/unit/armazenamento-supabase.test.ts`.
 
+## Exportação do Firestore (ADR-0005)
+
+`npm run exportar -- arquivo.json` lê `empresas` (o perfil vai dentro do documento), `certidoes`, `acompanhamentos` e os usuários do Firebase Auth (uid, e-mail e claims). Editais e scores ficam de fora. A senha do usuário não entra no arquivo. O log só imprime contagens, no formato `leiturasFirestore=N`.
+
+`npm run importar -- arquivo.json` regrava esse JSON. Sem `FIRESTORE_EMULATOR_HOST` e `FIREBASE_AUTH_EMULATOR_HOST` o comando para e não abre o projeto real. No GitHub, o workflow `Exportar Firestore` cifra o arquivo com `openssl` e a senha do secret `EXPORT_SENHA`, e guarda o `.enc` por 30 dias.
+
 ## Acompanhamentos (Kanban, US20)
 Código em `src/acompanhamento` (regras, rotas, repositório) e `src/infra/firestore-acompanhamentos.ts`. Valem para `decisor` e `analista`; a empresa vem só do token.
 

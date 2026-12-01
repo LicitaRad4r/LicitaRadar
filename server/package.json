@@ -14,6 +14,8 @@
     "test:int": "vitest run tests/integration --no-file-parallelism --testTimeout=20000",
     "test:cov": "vitest run tests/unit tests/contract --coverage",
     "test:ci": "vitest run tests/unit tests/contract --coverage --reporter=default --reporter=junit --outputFile.junit=reports/junit.xml",
+    "exportar": "tsx src/backup/exportar.ts",
+    "importar": "tsx src/backup/importar.ts",
     "seed": "tsx src/seed/seed.ts",
     "ingest": "tsx src/ingestao/cli.ts",
     "seed:prod": "tsx src/seed/seed-producao.ts"
