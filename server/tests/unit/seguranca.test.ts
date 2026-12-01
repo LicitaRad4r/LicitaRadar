@@ -2,6 +2,7 @@ import { Writable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { buildApp } from '../../src/app.js'
 import type { Usuario } from '../../src/auth.js'
+import { acompanhamentoRepoMemoria, editaisEmMemoria } from '../../src/acompanhamento/memoria.js'
 import { certidoesGolden } from '../../src/seed/golden.js'
 import { auth } from './ajudantes.js'
 import { armazenamentoMemoria, certidaoRepoMemoria } from './memoria.js'
@@ -39,6 +40,13 @@ function criar(linhas?: string[]) {
     definirClaims: async () => {},
     certidoes: repo.repo,
     arquivos: arq.armazenamento,
+    // Rotas condicionais (`if (deps.x)` em app.ts) ligadas aqui, para o teste de "100% das rotas" não deixar nenhuma de fora.
+    detalheEdital: { edital: async () => null, score: async () => null },
+    acompanhamentos: { repo: acompanhamentoRepoMemoria(), editais: editaisEmMemoria([]) },
+    tokenJob: 'token-do-job',
+    ingestao: async () => {
+      throw new Error('o job não pode rodar sem o token')
+    },
     verificarToken: async (t) => {
       if (t === 'expirado') throw Object.assign(new Error('expirado'), { code: 'auth/id-token-expired' })
       const u = usuarios[t]
@@ -79,6 +87,40 @@ describe('segurança (CT-SEG)', () => {
     expect(r.json().mensagem).toMatch(/expirada/i)
   })
 
+  /** Rotas registradas que passam pelo gancho de autenticação de usuário (fora as públicas, o preflight e o job com token próprio). */
+  const rotasDeUsuario = (rotas: string[]) =>
+    rotas.filter((r) => r !== 'OPTIONS *' && !['GET /health', 'GET /healthz', 'GET /readyz', 'POST /jobs/ingestao-pncp'].includes(r))
+  const chamarRota = (app: ReturnType<typeof criar>['app'], rota: string, authorization: string) => {
+    const [metodo, caminho] = rota.split(' ') as [string, string]
+    return app.inject({ method: metodo as 'GET', url: caminho.replace(/:[A-Za-z]+/g, 'x'), headers: { authorization } })
+  }
+
+  it('CT-SEG-012: em 100% das rotas de usuário, token forjado ou expirado responde 401 (nada de 403 nem 404 antes do 401)', async () => {
+    const { app } = criar()
+    await app.ready()
+    const rotas = rotasDeUsuario(app.rotas)
+    expect(rotas.length).toBeGreaterThanOrEqual(15)
+    for (const rota of rotas) {
+      for (const token of ['forjado', 'expirado']) {
+        const r = await chamarRota(app, rota, `Bearer ${token}`)
+        expect([r.statusCode, r.json().codigo], `${rota} com token ${token}`).toEqual([401, 'NAO_AUTENTICADO'])
+      }
+    }
+  })
+
+  it('CT-SEG-013: token válido sem empresa ou papel responde 403 EMPRESA_NAO_CONFIGURADA em toda rota de negócio (o perfil é a exceção: é por ele que a empresa nasce)', async () => {
+    const { app } = criar()
+    await app.ready()
+    const rotas = rotasDeUsuario(app.rotas).filter((r) => !r.endsWith('/perfil'))
+    expect(rotas.length).toBeGreaterThanOrEqual(12)
+    for (const rota of rotas) {
+      for (const token of ['semEmpresa', 'semRole']) {
+        const r = await chamarRota(app, rota, `Bearer ${token}`)
+        expect([r.statusCode, r.json().codigo], `${rota} com ${token}`).toEqual([403, 'EMPRESA_NAO_CONFIGURADA'])
+      }
+    }
+  })
+
   it('CT-SEG-004: token sem empresaId ou sem role responde 403 EMPRESA_NAO_CONFIGURADA', async () => {
     const { app } = criar()
     for (const t of ['semEmpresa', 'semRole']) {
@@ -96,6 +138,17 @@ describe('segurança (CT-SEG)', () => {
       expect([r.statusCode, r.json().codigo]).toEqual([403, 'ACESSO_NEGADO'])
     }
     expect((await app.inject({ method: 'GET', url: '/certidoes', headers: auth('decisorA') })).statusCode).toBe(200)
+  })
+
+  it('CT-SEG-005: analista em GET /certidoes/{id} responde 403 ACESSO_NEGADO sem revelar a certidão; o decisor da própria empresa abre', async () => {
+    const { app } = criar()
+    const id = certidoesGolden(agora).find((c) => c.empresaId === 'emp-a')!.id
+    for (const prefixo of ['', '/v1']) {
+      const r = await app.inject({ method: 'GET', url: `${prefixo}/certidoes/${id}`, headers: auth('analistaA') })
+      expect([r.statusCode, r.json().codigo]).toEqual([403, 'ACESSO_NEGADO'])
+      expect(JSON.stringify(r.json())).not.toContain(id)
+    }
+    expect((await app.inject({ method: 'GET', url: `/certidoes/${id}`, headers: auth('decisorA') })).statusCode).toBe(200)
   })
 
   it('CT-SEG-006: analista em PUT /certidoes/{id}/renovacao responde 403 e nada é gravado', async () => {
@@ -193,7 +246,10 @@ describe('segurança (CT-SEG)', () => {
   it('100% das rotas (exceto /health, /healthz, /readyz e o preflight OPTIONS do CORS) exigem token', async () => {
     const { app } = criar()
     await app.ready()
-    expect(app.rotas).toEqual(expect.arrayContaining(['GET /health', 'GET /healthz', 'GET /readyz', 'GET /v1/feed', 'GET /v1/certidoes', 'PUT /v1/certidoes/:certidaoId/renovacao', 'GET /v1/perfil']))
+    expect(app.rotas).toEqual(expect.arrayContaining(['GET /health', 'GET /healthz', 'GET /readyz', 'GET /v1/feed', 'GET /v1/certidoes', 'PUT /v1/certidoes/:certidaoId/renovacao', 'GET /v1/perfil',
+      // Rotas das issues #81 e #83 e as que dependem de dependências opcionais (todas precisam de token):
+      'GET /v1/editais/:editalId', 'POST /v1/certidoes', 'POST /v1/acompanhamentos', 'GET /v1/acompanhamentos',
+      'PATCH /v1/acompanhamentos/:acompanhamentoId', 'DELETE /v1/acompanhamentos/:acompanhamentoId', 'POST /jobs/ingestao-pncp']))
     for (const rota of app.rotas) {
       // `OPTIONS *` é o preflight do CORS (plugin @fastify/cors): responde antes da autenticação, sem dados (ver cors.test.ts).
       if (rota === 'OPTIONS *') continue

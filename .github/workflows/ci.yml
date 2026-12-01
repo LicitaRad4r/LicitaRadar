@@ -48,7 +48,21 @@ jobs:
       - run: npm run lint
       - run: npm run build
       # Node 22: no 24 o FormData do jsdom quebra o teste de renovação de certidão.
-      - run: npm run test:unit
+      # test:ci = testes + cobertura (limites no vite.config.ts) + JUnit em reports/junit.xml.
+      - run: npm run test:ci
+      - name: Resumo de testes e cobertura (client) no job summary
+        if: always()
+        run: node ../scripts/resumo-testes.mjs . "Cliente"
+      - name: Publicar JUnit e cobertura (client)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testes-client
+          path: |
+            client/reports/
+            client/coverage/
+          retention-days: 30
+          if-no-files-found: ignore
 
   # Modo mock (playwright.config.ts). O spec da API real fica de fora: precisa do Compose e do seed.
   playwright:
@@ -91,7 +105,15 @@ jobs:
       - name: Emulador e test:int
         run: |
           npx --yes firebase-tools@15.33.0 setup:emulators:firestore
-          npx --yes firebase-tools@15.33.0 --project demo-licitaradar emulators:exec --only firestore "npm run test:int --prefix server"
+          npx --yes firebase-tools@15.33.0 --project demo-licitaradar emulators:exec --only firestore "npm run test:int --prefix server -- --reporter=default --reporter=junit --outputFile.junit=reports/junit-int.xml"
+      - name: Publicar JUnit e cobertura (integracao)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testes-integracao
+          path: server/reports/
+          retention-days: 30
+          if-no-files-found: ignore
 
   server:
     name: server (lint + build)
@@ -112,7 +134,21 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run build
-      - run: npm run test:unit
+      # test:ci = testes + cobertura (limites no vitest.config.ts) + JUnit em reports/junit.xml.
+      - run: npm run test:ci
+      - name: Resumo de testes e cobertura (server) no job summary
+        if: always()
+        run: node ../scripts/resumo-testes.mjs . "Servidor"
+      - name: Publicar JUnit e cobertura (server)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testes-server
+          path: |
+            server/reports/
+            server/coverage/
+          retention-days: 30
+          if-no-files-found: ignore
 
   compose:
     name: docker compose config

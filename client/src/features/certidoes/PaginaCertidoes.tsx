@@ -55,7 +55,7 @@ export function PaginaCertidoes() {
               <Grupo
                 titulo={emAlerta.length > 0 ? `Precisam de atenção (${emAlerta.length})` : 'Precisam de atenção'}
                 certidoes={emAlerta}
-                vazio="Nenhuma certidão vence nos próximos 30 dias."
+                vazio="Todas as certidões estão em dia."
                 certidaoDestacada={certidaoDestacada}
                 aoRenovar={setRenovando}
               />

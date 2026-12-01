@@ -12,3 +12,8 @@ ui-debug.log
 
 .DS_Store
 server/.arquivos/
+
+# Saídas de teste e cobertura (CP4/C8)
+coverage/
+reports/
+.vitest/
