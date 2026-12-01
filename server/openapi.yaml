@@ -235,6 +235,11 @@ paths:
       operationId: obterEdital
       tags: [Editais]
       summary: Detalha um edital
+      description: >-
+        Lê o edital e o score da empresa do token (no máximo 2 leituras). O `id` é o mesmo do feed (número de controle
+        do PNCP com `/` trocado por `-`); o `/` original, codificado na URL, também é aceito. Responde `404`
+        (`NAO_ENCONTRADO`) quando o edital não existe e também quando a empresa não tem score para ele (o perfil o
+        descartou, ou a ingestão já o removeu por encerrado). O score de outra empresa nunca aparece.
       parameters:
         - $ref: '#/components/parameters/EditalId'
       responses:
@@ -250,7 +255,6 @@ paths:
           $ref: '#/components/responses/SemEmpresa'
         '404':
           $ref: '#/components/responses/NaoEncontrado'
-      x-checkpoint: posterior
   /v1/certidoes:
     get:
       operationId: listarCertidoes
@@ -278,7 +282,12 @@ paths:
       operationId: criarCertidao
       tags: [Certidões]
       summary: Envia uma certidão (arquivo e validade)
-      description: Somente `decisor`. PDF, JPG ou PNG de até 5 MB. Sem validade informada, a resposta é 400 (US14).
+      description: >-
+        Somente `decisor` (`analista` recebe 403 `ACESSO_NEGADO`). PDF, JPG ou PNG de até 5 MB, conferido pelo conteúdo
+        do arquivo, não pela extensão. `nome` (o tipo da certidão, até 100 caracteres), `arquivo` e `validade` são
+        obrigatórios, e a validade deve ser uma data futura (horário de Brasília); qualquer falha é 400 com o campo em
+        `detalhes`. A empresa vem só do token. O arquivo é guardado primeiro e o registro depois: se o armazenamento
+        falhar, nada é gravado e a resposta é 502 (`ERRO_INTERNO`), sem detalhes internos (US14).
       requestBody:
         required: true
         content:
@@ -316,7 +325,12 @@ paths:
           $ref: '#/components/responses/NaoAutenticado'
         '403':
           $ref: '#/components/responses/SemEmpresa'
-      x-checkpoint: posterior
+        '502':
+          description: O arquivo não pôde ser guardado (`codigo` ERRO_INTERNO). Nenhuma certidão foi criada; o envio pode ser repetido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
   /v1/certidoes/{certidaoId}:
     get:
       operationId: obterCertidao
@@ -763,7 +777,7 @@ components:
         totalIngeridos:
           type: integer
           minimum: 0
-          description: Total de editais ingeridos, sem perfil nem filtros.
+          description: Total de editais ingeridos com o prazo ainda aberto (horário de Brasília), sem perfil nem filtros.
         motivoVazio:
           oneOf:
             - type: string
@@ -772,7 +786,7 @@ components:
                 - todos_descartados
                 - filtros
             - type: 'null'
-          description: 'Só vem preenchido quando a lista está vazia: `sem_editais` (nada ingerido), `todos_descartados` (o perfil descartou tudo) ou `filtros` (os filtros eliminaram tudo).'
+          description: 'Só vem preenchido quando a lista está vazia: `sem_editais` (nenhum edital com prazo aberto), `todos_descartados` (o perfil descartou tudo) ou `filtros` (os filtros eliminaram tudo).'
     EditalDetalhe:
       allOf:
         - $ref: '#/components/schemas/FeedItem'

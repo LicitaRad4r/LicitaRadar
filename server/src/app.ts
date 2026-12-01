@@ -7,6 +7,8 @@ import { rotasAcompanhamentos } from './acompanhamento/rotas.js'
 import { origensCors } from './cors-origens.js'
 import type { DependenciasAcompanhamento } from './acompanhamento/repositorio.js'
 import { rotasCertidoes } from './certidoes/rotas.js'
+import type { DetalheEditalRepo } from './edital/repositorio.js'
+import { rotasEdital } from './edital/rotas.js'
 import type { ArmazenamentoArquivos, CertidaoRepo } from './certidoes/repositorio.js'
 import { registrarAuth, type VerificarToken } from './auth.js'
 import type { Relogio } from './dominio/tempo.js'
@@ -16,15 +18,20 @@ import { rotasFeed } from './feed/rotas.js'
 import { rotasIngestao } from './ingestao/rotas.js'
 import type { ResultadoIngestao } from './ingestao/servico.js'
 import type { DefinirClaims, PerfilRepo } from './perfil/repositorio.js'
+import type { RecalculoRepo } from './perfil/recalculo.js'
 import { rotasPerfil } from './perfil/rotas.js'
 
 export interface Dependencias {
   verificarToken: VerificarToken
   definirClaims: DefinirClaims
   perfis: PerfilRepo
+  /** Recálculo de scores após salvar o perfil (US08). Sem ele, o PUT /v1/perfil só grava (testes legados). */
+  recalculo?: RecalculoRepo
   feed: FeedRepo
   certidoes: CertidaoRepo
   arquivos: ArmazenamentoArquivos
+  /** Detalhe de um edital (`GET /editais/{editalId}`). Sem ele, a rota não existe. */
+  detalheEdital?: DetalheEditalRepo
   /** Kanban de acompanhamento (`/acompanhamentos`). Sem ele, as rotas não existem. */
   acompanhamentos?: DependenciasAcompanhamento
   /** Relógio injetável (testes usam data fixa). */
@@ -114,11 +121,17 @@ export function buildApp(deps: Dependencias): FastifyInstance {
     }
   })
   if (deps.ingestao) rotasIngestao(app, deps.ingestao)
+  const recalculo: RecalculoRepo = deps.recalculo ?? {
+    editaisAbertos: async () => [],
+    gravarScores: async () => {},
+    removerScores: async () => {},
+  }
   for (const prefix of PREFIXOS) {
     app.register(
       async (rotasDoPrefixo) => {
-        rotasPerfil(rotasDoPrefixo, deps.perfis, deps.definirClaims)
-        rotasFeed(rotasDoPrefixo, deps.feed)
+        rotasPerfil(rotasDoPrefixo, deps.perfis, deps.definirClaims, recalculo, agora)
+        rotasFeed(rotasDoPrefixo, deps.feed, agora)
+        if (deps.detalheEdital) rotasEdital(rotasDoPrefixo, deps.detalheEdital)
         rotasCertidoes(rotasDoPrefixo, deps.certidoes, deps.arquivos, agora)
         if (deps.acompanhamentos) rotasAcompanhamentos(rotasDoPrefixo, deps.acompanhamentos, agora)
       },

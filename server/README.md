@@ -60,13 +60,26 @@ Na hospedagem (Render): o *Health Check Path* é `/healthz`. Use o `/readyz` só
 
 Testes: `tests/unit/ingestao.test.ts` (as rotas, com a dependência simulada) e `tests/unit/prontidao.test.ts` (o `verificarFirestore`: resposta, falha, timeout de 3 s e credencial inválida).
 
+## Detalhe do edital (`GET /v1/editais/{editalId}`)
+
+Lê o edital (`editais/{id}`) e o score da empresa do token (`scores/{empresaId}_{editalId}`): no máximo 2 leituras por abertura, nunca a coleção.
+
+- O `id` é o mesmo do feed (número de controle do PNCP com `/` trocado por `-`, como a ingestão grava). O `/` original, codificado na URL (`%2F`), também funciona: o servidor aplica a mesma troca antes de ler.
+- `404` (`NAO_ENCONTRADO`) se o edital não existe **ou** se a empresa não tem score para ele (descartado pelo perfil, ou removido pela ingestão por encerrado). O score de outra empresa nunca aparece.
+- `linkPncp` é montado do número de controle (`https://pncp.gov.br/app/editais/{cnpj}/{ano}/{sequencial}`) e some se o id não tem esse formato.
+- Sem token: `401`. Sem empresa configurada: `403`. Testes: `tests/unit/edital-detalhe.test.ts` e `tests/integration/edital-detalhe-firestore.test.ts`.
+
 ## Ingestão do PNCP
 O workflow `.github/workflows/ingestao-pncp.yml` chama `POST /jobs/ingestao-pncp` todo dia. A rota é **interna** (fora do contrato do front) e **não usa token do Firebase**: exige `Authorization: Bearer <INGEST_JOB_TOKEN>`, comparado em tempo constante. Sem `INGEST_JOB_TOKEN` no servidor, a rota recusa tudo (401). O token do job não abre nenhuma outra rota, e o token de usuário não abre esta.
 
 O que a ingestão faz, nesta ordem:
-1. Consulta `GET /v1/contratacoes/proposta` do PNCP (propostas em aberto) para pregão eletrônico (6), concorrência eletrônica e presencial (4, 5) e dispensa (8), 50 por página, até `PNCP_MAX_PAGINAS` páginas por modalidade, com uma pausa de `PNCP_INTERVALO_MS` entre as requisições (o PNCP responde 429 depois de uma rajada de ~15 chamadas e não informa o limite). Repete em 429/5xx (respeitando `Retry-After`, com espera crescente) e não repete em 400/422. Se uma modalidade falha, as outras seguem e a falha aparece em `falhasPncp`; se todas falham, a rota responde 502.
+1. **Busca nacional (padrão).** Consulta `GET /v1/contratacoes/proposta` do PNCP (propostas em aberto), uma consulta por modalidade (pregão eletrônico 6, concorrência 4 e 5, dispensa 8), 50 por página, até `PNCP_MAX_PAGINAS` páginas por consulta, com uma pausa de `PNCP_INTERVALO_MS` entre as requisições (o PNCP responde 429 depois de uma rajada de ~15 chamadas e não informa o limite). Repete em 429/5xx (respeitando `Retry-After`, com espera crescente) e não repete em 400/422. Se uma consulta falha, as outras seguem e a falha aparece em `falhasPncp` (`modalidade 6: HTTP 500`); se todas falham, a rota responde 502. **A busca é nacional de propósito**: o recálculo ao salvar o perfil (US08) usa os editais que já estão na base, e uma empresa nova (ou uma UF nova no perfil) precisa já encontrá-los. Os perfis são lidos antes só para calcular os scores. **Busca por perfil (desligada):** com `INGEST_BUSCA_POR_PERFIL=true` o PNCP é consultado só com a união das UFs e modalidades dos perfis (uma consulta por modalidade e por UF, parâmetro `uf`; perfil sem UF = nacional) e passa a valer a janela de prazo (passo 3). Só ligue depois de o feed avisar a empresa quando a UF é nova.
 2. Converte cada contratação em `Edital` (`src/ingestao/pncp.ts`). Ficam de fora, e são contadas em `ignoradas`: modalidade que o perfil não filtra, sem prazo de proposta, proposta já encerrada, sem UF, registro inválido. Valor 0 ou ausente vira `null` (orçamento sigiloso). O segmento fica `null`, porque essa consulta não informa o segmento.
-3. Grava os editais (`editais/{id}`, id = número de controle do PNCP sem `/`) e recalcula o score de **cada empresa** para o lote (`scores/{empresaId}_{editalId}`). Pares descartados pelo funil perdem o score antigo. Rodar de novo não duplica nada.
+3. **Janela de prazo** (só com a busca por perfil ligada): edital que vence antes do prazo mínimo de todos os perfis (o menor `prazoMinimoDiasUteis`, padrão 3 dias úteis) não serve a nenhuma empresa e não é gravado (`foraDaJanela`). O PNCP não filtra pelo início do prazo; o fim da janela continua `PNCP_DIAS_A_FRENTE`.
+4. **Teto por execução** (`INGEST_MAX_EDITAIS`, padrão 500): ficam primeiro os editais que servem a alguma empresa e, entre eles, os mais recentes. O que passa do teto fica de fora desta rodada (`descartadosPeloTeto`).
+5. **Compara antes de gravar.** Lê só os editais e scores do lote (`getAll`, nunca a coleção inteira) e escreve só o que é novo ou mudou (`editais/{id}`, id = número de controle do PNCP sem `/`; `scores/{empresaId}_{editalId}`). Só remove o score que existe e que passou a ser descartado. Rodar de novo com os mesmos dados não escreve nada.
+
+A resposta do job traz o resumo: `recebidas`, `ignoradas`, `foraDaJanela`, `descartadosPeloTeto`, `falhasPncp`, `busca` (UFs e modalidades pedidas; `null` na busca nacional), `empresas`, e, para editais e scores, `...Lidos`, `...Gravados`, `...SemMudanca` (scores também `scoresRemovidos`), mais `leituras` e `escritas` (documentos do Firestore nesta execução).
 
 ### Variáveis de ambiente
 | Variável | Para quê | Padrão |
@@ -77,14 +90,29 @@ O que a ingestão faz, nesta ordem:
 | `PNCP_DIAS_A_FRENTE` | `dataFinal` da consulta = hoje + N dias | 30 |
 | `PNCP_MAX_PAGINAS` | teto de páginas por modalidade | 3 |
 | `PNCP_INTERVALO_MS` | pausa entre requisições ao PNCP (limite de taxa) | 5000 |
+| `INGEST_BUSCA_POR_PERFIL` | `true` liga a busca por perfil e a janela de prazo (ver passo 1) | desligada (busca nacional) |
+| `INGEST_MAX_EDITAIS` | teto de editais por execução (inteiro maior que zero) | 500 |
 | `CORS_ORIGENS` | origens do front aceitas pelo CORS, separadas por vírgula (em produção, o domínio do Firebase Hosting) | `http://localhost:5173` |
 | `PNCP_BASE_URL` | base da API de consulta | `https://pncp.gov.br/api/consulta` |
+
+### Cota do Firestore (20 mil escritas e 50 mil leituras por dia, plano gratuito)
+Com `E` editais por execução e `C` empresas, uma execução faz no máximo `E × (1 + C)` escritas (cada edital e cada par empresa × edital é gravado ou removido, nunca os dois) e `C + E × (1 + C)` leituras. O pior caso é a primeira rodada; depois só mudanças são escritas. Com o padrão `E = 500` e uma execução por dia:
+
+| Empresas (`C`) | Escritas no pior caso | Cabe em 20 mil/dia? |
+|---|---|---|
+| 5 | 3.000 | sim |
+| 10 | 5.500 | sim |
+| 29 | 15.000 | sim, com 25% de folga para o resto do app |
+| 39 | 20.000 | no limite |
+
+Passando de ~29 empresas, reduza `INGEST_MAX_EDITAIS` para `15000 ÷ (1 + C)`. O resumo da execução traz `leituras` e `escritas` para conferir.
 
 ### Rodando local (emulador no ar)
 ```
 npm run ingest -- --fonte=fixtures   # dados de demonstração, sem internet
 npm run ingest                       # PNCP real
 ```
+Precisa de empresas com perfil no Firestore (`npm run seed`). Rode o comando duas vezes: na segunda, `escritas` vem `0` (nada mudou).
 No Windows/PowerShell, defina antes `$env:FIRESTORE_EMULATOR_HOST="127.0.0.1:8080"` e `$env:FIREBASE_AUTH_EMULATOR_HOST="127.0.0.1:9099"`. Sem emulador, o comando recusa gravar (para não sujar o Firestore real por engano).
 
 ### Ativação em produção (Semana 5)
@@ -92,6 +120,20 @@ No Windows/PowerShell, defina antes `$env:FIRESTORE_EMULATOR_HOST="127.0.0.1:808
 2. Variável de repositório `ENABLE_PNCP_INGEST=true`.
 3. Na API hospedada: `INGEST_JOB_TOKEN`, `FIREBASE_SERVICE_ACCOUNT_JSON`/credenciais do Admin SDK e `GCLOUD_PROJECT`.
 4. Teste manual: *Actions → Ingestão PNCP → Run workflow*. A resposta traz o resumo (recebidas, editais gravados, ignoradas, scores).
+
+## Certidões: envio e armazenamento dos arquivos (US14 e US15)
+
+`POST /v1/certidoes` (multipart: `nome`, `arquivo`, `validade`) cria a certidão e `PUT /v1/certidoes/{id}/renovacao` troca o arquivo e a validade. Só o `decisor`; a empresa vem só do token. O arquivo é conferido pelo conteúdo (PDF, JPG ou PNG, até 5 MB) e guardado **primeiro**; o registro no Firestore vem depois. Se o armazenamento falha, nada é gravado e a resposta é `502`.
+
+A chave do arquivo é `certidoes/{empresaId}/{certidaoId}/{timestamp}.{ext}`. Os logs não trazem nome de arquivo, nome da certidão, empresa nem chave.
+
+| Variável | Para quê | Padrão |
+|---|---|---|
+| `SUPABASE_URL` | liga o armazenamento no Supabase Storage (ex.: `https://abc.supabase.co`). Sem ela, os arquivos ficam em disco local (`ARQUIVOS_DIR`, padrão `./.arquivos`) | (vazio) |
+| `SUPABASE_SERVICE_KEY` | chave de serviço, **só no servidor** (secret do Render). Obrigatória se `SUPABASE_URL` existe; sem ela o servidor não sobe | (vazio) |
+| `SUPABASE_BUCKET` | nome do bucket, que deve ser **privado** | `certidoes` |
+
+O disco do Render gratuito é apagado quando o serviço dorme ou reinicia: em produção, sem `SUPABASE_URL`, o servidor avisa no log e as certidões enviadas somem. O navegador nunca fala com o Supabase nem recebe a chave. Local e no CI continua o disco, sem nada a configurar. Testes: `tests/unit/certidoes-nova.test.ts` e `tests/unit/armazenamento-supabase.test.ts`.
 
 ## Acompanhamentos (Kanban, US20)
 Código em `src/acompanhamento` (regras, rotas, repositório) e `src/infra/firestore-acompanhamentos.ts`. Valem para `decisor` e `analista`; a empresa vem só do token.

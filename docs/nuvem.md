@@ -37,6 +37,8 @@ O Render não escolhe quais checks espera. A porta da API são os seis jobs do w
 
 `Deploy`, `Hosting preview`, `Smoke test` e `Ingestão PNCP` não são essa porta. No primeiro merge, olhe **Events** do serviço. Se o CI já está verde e o evento continua esperando o `Smoke test`, pare: o smoke espera a API nova e o Render espera o smoke.
 
+A imagem usa Node 22, a mesma versão dos jobs do server no CI, e o processo roda como o usuário `node`. O job `imagem (trivy)` constrói essa imagem e falha em vulnerabilidade `CRITICAL` ou `HIGH`. Os jobs do client e do server rodam `npm audit --omit=dev --audit-level=high`. O que a imagem base ainda carrega sem correção que a gente possa aplicar está em [`docs/Testes/excecoes-seguranca.md`](Testes/excecoes-seguranca.md) e no `.trivyignore`, com prazo para rever.
+
 Variáveis no serviço:
 
 | Variável | Valor |

@@ -198,3 +198,77 @@ describe('Jornada 2: filtros', () => {
     expect((await get(a, '/feed?valorMin=0')).json().itens).toHaveLength(0)
   })
 })
+
+describe('Card #82, parte 1: feed sem editais encerrados', () => {
+  const hora = (iso: string) => new Date(iso)
+  // agora = 2026-10-15 10:00 em Brasília
+  const base: Edital = { ...golden[0]!, municipio: null }
+  const com = (id: string, dataLimite: string): Edital => ({ ...base, id, dataLimite })
+  const nota = (editalId: string): RegistroScore => ({ empresaId: 'emp-a', editalId, nota: 80, faixa: 'alta' })
+  const ids = async (app: ReturnType<typeof criar>) => (await get(app, '/feed')).json().itens.map((i: { id: string }) => i.id).sort()
+
+  it('prazo de ontem não aparece; prazo de hoje ainda aparece (relógio controlado)', async () => {
+    const editais = [com('ontem', '2026-10-14T15:00:00-03:00'), com('hoje', '2026-10-15T15:00:00-03:00'), com('amanha', '2026-10-16T15:00:00-03:00')]
+    const app = criar(editais, editais.map((e) => nota(e.id)))
+    expect(await ids(app)).toEqual(['amanha', 'hoje'])
+  })
+
+  it('o limite é o instante, no horário de Brasília: hoje às 09h já passou (são 10h), hoje às 10h01 ainda vale', async () => {
+    const editais = [com('9h', '2026-10-15T09:00:00-03:00'), com('1001', '2026-10-15T10:01:00-03:00')]
+    const app = criar(editais, editais.map((e) => nota(e.id)))
+    expect(await ids(app)).toEqual(['1001'])
+  })
+
+  it('o fuso conta: 22h de ontem em Brasília ainda é "hoje" em UTC, e mesmo assim está encerrado', async () => {
+    const editais = [com('utc', '2026-10-15T01:00:00Z'), com('ok', '2026-10-15T20:00:00Z')]
+    const app = criar(editais, editais.map((e) => nota(e.id)))
+    expect(await ids(app)).toEqual(['ok'])
+  })
+
+  it('totalIngeridos e total contam só os editais com prazo aberto', async () => {
+    const editais = [com('velho1', '2026-10-01T15:00:00-03:00'), com('velho2', '2026-10-10T15:00:00-03:00'), com('novo', '2026-10-20T15:00:00-03:00')]
+    const app = criar(editais, editais.map((e) => nota(e.id)))
+    const r = (await get(app, '/feed')).json()
+    expect(r.totalIngeridos).toBe(1)
+    expect(r.total).toBe(1)
+    expect(r.motivoVazio).toBeNull()
+  })
+
+  it('motivoVazio: base só com editais encerrados é sem_editais, não filtros nem todos_descartados', async () => {
+    const editais = [com('velho', '2026-10-01T15:00:00-03:00')]
+    const app = criar(editais, editais.map((e) => nota(e.id)))
+    const r = (await get(app, '/feed')).json()
+    expect(r).toMatchObject({ itens: [], total: 0, totalIngeridos: 0, motivoVazio: 'sem_editais' })
+  })
+
+  it('motivoVazio: editais abertos que a empresa não tem score continuam todos_descartados', async () => {
+    const editais = [com('aberto', '2026-10-20T15:00:00-03:00'), com('velho', '2026-10-01T15:00:00-03:00')]
+    const app = criar(editais, [nota('velho')])
+    const r = (await get(app, '/feed')).json()
+    expect(r).toMatchObject({ itens: [], totalIngeridos: 1, motivoVazio: 'todos_descartados' })
+  })
+
+  it('edital encerrado com score não vaza nem pelos filtros', async () => {
+    const editais = [com('velho', '2026-10-01T15:00:00-03:00')]
+    const app = criar(editais, editais.map((e) => nota(e.id)))
+    const r = (await get(app, '/feed?q=notebook&uf=DF&prazoDe=2026-09-01')).json()
+    expect(r.itens).toEqual([])
+  })
+
+  it('o relógio vem do app: o mesmo edital some quando o relógio avança', async () => {
+    const editais = [com('x', '2026-10-15T15:00:00-03:00')]
+    const montar = (agoraIso: string) =>
+      buildApp({
+        logger: false,
+        agora: () => hora(agoraIso),
+        feed: { editais: async () => editais, scores: async () => editais.map((e) => nota(e.id)) },
+        certidoes: certidaoRepoMemoria([]),
+        arquivos: armazenamentoMemoria().armazenamento,
+        perfis: { ler: async () => null, salvar: async () => {}, criar: async () => 'x' },
+        definirClaims: async () => {},
+        verificarToken: async () => usuarios.analistaA!,
+      })
+    expect((await get(montar('2026-10-15T14:00:00-03:00'), '/feed')).json().total).toBe(1)
+    expect((await get(montar('2026-10-15T16:00:00-03:00'), '/feed')).json().total).toBe(0)
+  })
+})

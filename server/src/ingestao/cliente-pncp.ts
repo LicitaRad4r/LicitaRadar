@@ -7,7 +7,17 @@ export interface BuscaPncp {
   falhas: string[]
 }
 
-export type FontePncp = (agora: Date) => Promise<BuscaPncp>
+/**
+ * O que buscar, vindo dos perfis das empresas (ver `filtro.ts`). Sem `filtro`, busca o padrão do cliente.
+ * `ufs: null` = nacional (algum perfil não limita a UF): uma consulta por modalidade, sem o parâmetro `uf`.
+ */
+export interface FiltroBusca {
+  ufs: string[] | null
+  /** Códigos de modalidade do PNCP. */
+  modalidades: number[]
+}
+
+export type FontePncp = (agora: Date, filtro?: FiltroBusca) => Promise<BuscaPncp>
 
 export interface OpcoesClientePncp {
   /** Base da API de consulta. Padrão: https://pncp.gov.br/api/consulta */
@@ -135,18 +145,24 @@ export function criarFontePncp(opcoes: OpcoesClientePncp = {}): FontePncp {
     throw ultimo
   }
 
-  return async (agora) => {
+  return async (agora, filtro) => {
     const dataFinal = aaaammdd(somarDias(diaBrasilia(agora), diasAFrente))
     const contratacoes: unknown[] = []
     const falhas: string[] = []
 
+    // Uma consulta por modalidade e, quando os perfis limitam a UF, por UF (o PNCP filtra por `uf` no servidor).
+    const modalidadesDaBusca = filtro?.modalidades ?? modalidades
+    const ufsDaBusca: Array<string | null> = filtro?.ufs ?? [null]
+    const consultas = modalidadesDaBusca.flatMap((codigo) => ufsDaBusca.map((uf) => ({ codigo, uf })))
+
     let primeira = true
-    for (const codigo of modalidades) {
+    for (const { codigo, uf } of consultas) {
       try {
         for (let pagina = 1; pagina <= maxPaginas; pagina++) {
           const url = `${baseUrl.replace(/\/$/, '')}/v1/contratacoes/proposta?${new URLSearchParams({
             dataFinal,
             codigoModalidadeContratacao: String(codigo),
+            ...(uf ? { uf } : {}),
             pagina: String(pagina),
             tamanhoPagina: String(tamanhoPagina),
           })}`
@@ -160,12 +176,12 @@ export function criarFontePncp(opcoes: OpcoesClientePncp = {}): FontePncp {
           if (restantes <= 0) break
         }
       } catch (e) {
-        falhas.push(`modalidade ${codigo}: ${descreverFalha(e)}`)
+        falhas.push(`modalidade ${codigo}${uf ? ` (${uf})` : ''}: ${descreverFalha(e)}`)
       }
     }
 
     // Só é erro quando nada foi coletado: se algumas páginas vieram, a ingestão segue e as falhas são informadas.
-    if (falhas.length === modalidades.length && contratacoes.length === 0) throw new ErroPncp(null, `Nenhuma modalidade pôde ser consultada no PNCP. ${falhas.join('; ')}`)
+    if (consultas.length > 0 && falhas.length === consultas.length && contratacoes.length === 0) throw new ErroPncp(null, `Nenhuma modalidade pôde ser consultada no PNCP. ${falhas.join('; ')}`)
     return { contratacoes, falhas }
   }
 }

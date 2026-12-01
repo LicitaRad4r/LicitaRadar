@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "test": "vitest",
     "test:unit": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "test:ci": "vitest run --coverage --reporter=default --reporter=junit --outputFile.junit=reports/junit.xml",
     "test:e2e": "playwright test",
     "gen:api": "npx --yes openapi-typescript@7 ../server/openapi.yaml -o src/services/schema.d.ts"
   },
@@ -42,6 +44,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "^30.1.2",
     "msw": "^3.0.3",
     "oxlint": "^1.81.0",

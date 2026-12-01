@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test'
 
+// Navegador de quem já entrou: a raiz abre o feed, não a apresentação (src/lib/sessaoLembrada.ts).
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('licitaradar:sessao-aberta', '1'))
+})
+
 test('abre no feed com os editais mais aderentes primeiro', async ({ page }) => {
   await page.goto('/')
 

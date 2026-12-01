@@ -1,3 +1,4 @@
+export { AvisoDeServidorAcordando } from './AvisoDeServidorAcordando'
 export { Carregando } from './Carregando'
 export { Erro } from './Erro'
 export { EstadoDaConsulta } from './EstadoDaConsulta'

@@ -1,9 +1,12 @@
+import { Suspense } from 'react'
 import { LoaderCircle, LogOut } from 'lucide-react'
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { API_MOCK } from '@/services/config'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { chaves } from '@/lib/chaves'
 import { obterSaude } from '@/services/saude'
+import { AvisoDeServidorAcordando, Carregando } from '@/components/estado'
+import { Logo } from '@/components/marca/Logo'
 import { useTratamentoDeAcesso } from '@/features/acesso/TratamentoDeAcesso'
 import { useSaidaPorInatividade } from '@/features/acesso/useSaidaPorInatividade'
 import { sessao, useSessao, type Usuario } from '@/lib/sessao'
@@ -24,7 +27,7 @@ function StatusApi() {
         aria-hidden
         className={cn(
           'size-2 rounded-full',
-          saude.isError ? 'bg-red-400' : saude.isPending ? 'bg-white/40' : 'bg-emerald-400',
+          saude.isError ? 'bg-red-400' : saude.isPending ? 'bg-white/40' : 'bg-sinal',
         )}
       />
       {texto}
@@ -105,9 +108,9 @@ export function Layout() {
           <div className="contents sm:flex sm:items-center sm:gap-6">
             <Link
               to="/"
-              className="rounded-md py-3 text-lg font-semibold tracking-tight outline-none sm:py-0 focus-visible:ring-3 focus-visible:ring-white/50"
+              className="rounded-md py-3 outline-none sm:py-0 focus-visible:ring-3 focus-visible:ring-white/50"
             >
-              LicitaRadar
+              <Logo fundo="escuro" />
             </Link>
             <nav
               aria-label="Principal"
@@ -126,8 +129,11 @@ export function Layout() {
           </div>
         </div>
       </header>
+      <AvisoDeServidorAcordando />
       <main className="mx-auto max-w-5xl px-4 py-8">
-        <Outlet />
+        <Suspense fallback={<Carregando linhas={3} rotulo="Abrindo a página" />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   )

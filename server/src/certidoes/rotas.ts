@@ -3,7 +3,7 @@ import type { Multipart, MultipartFile } from '@fastify/multipart'
 import type { FastifyInstance } from 'fastify'
 import { exigirMesmaEmpresa, exigirPapel } from '../auth.js'
 import { diaBrasilia } from '../dominio/tempo.js'
-import { acessoNegado, ErroApi, naoEncontrado, type DetalheErro } from '../erros.js'
+import { acessoNegado, descreverErro, ErroApi, naoEncontrado, type DetalheErro } from '../erros.js'
 import { detectarTipo, EXTENSAO, LIMITE_BYTES } from './arquivo.js'
 import type { ArmazenamentoArquivos, CertidaoRegistro, CertidaoRepo } from './repositorio.js'
 import { classificar } from './status.js'
@@ -20,6 +20,23 @@ const paraResposta = (c: CertidaoRegistro, agora: Date) => ({
 })
 
 const invalido = (...detalhes: DetalheErro[]) => new ErroApi(400, 'VALIDACAO', 'Dados inválidos.', detalhes)
+
+/** Valida o arquivo pelo conteúdo (PDF, JPG ou PNG, até 5 MB). Mesmas mensagens no envio novo e na renovação. */
+function validarArquivo(arquivo: Buffer | undefined, erros: DetalheErro[]): ReturnType<typeof detectarTipo> {
+  if (!arquivo || arquivo.length === 0) {
+    erros.push({ campo: 'arquivo', mensagem: 'Envie o arquivo da certidão.' })
+    return null
+  }
+  if (arquivo.length > LIMITE_BYTES) {
+    erros.push({ campo: 'arquivo', mensagem: 'O arquivo deve ter no máximo 5 MB.' })
+    return null
+  }
+  const tipo = detectarTipo(arquivo)
+  if (!tipo) erros.push({ campo: 'arquivo', mensagem: 'Formato inválido. Envie PDF, JPG ou PNG.' })
+  return tipo
+}
+
+const NOME_MAXIMO = 100
 
 interface Envio {
   validade?: string
@@ -70,6 +87,52 @@ export function rotasCertidoes(
     return { itens }
   })
 
+  // Certidão nova (US14): arquivo, tipo da certidão (`nome`) e validade. Somente `decisor`; a empresa vem só do token.
+  app.post('/certidoes', async (req, reply) => {
+    const { empresaId } = exigirPapel(req, 'decisor')
+    if (!req.isMultipart()) throw invalido({ campo: 'arquivo', mensagem: 'Envie o formulário como multipart/form-data.' })
+    const envio = await lerEnvio(req.parts())
+    for (const chave of ['orgId', 'empresaId']) {
+      if (envio.extras[chave] !== undefined && envio.extras[chave] !== empresaId) throw acessoNegado()
+    }
+
+    const hora = agora()
+    const erros: DetalheErro[] = []
+    const tipo = validarArquivo(envio.arquivo, erros)
+    const nome = (envio.extras.nome ?? '').trim()
+    if (!nome) erros.push({ campo: 'nome', mensagem: 'Informe o tipo da certidão.' })
+    else if (nome.length > NOME_MAXIMO) erros.push({ campo: 'nome', mensagem: `O nome deve ter no máximo ${NOME_MAXIMO} caracteres.` })
+    if (!envio.validade) {
+      erros.push({ campo: 'validade', mensagem: 'Informe a validade.' })
+    } else if (!dataValida(envio.validade)) {
+      erros.push({ campo: 'validade', mensagem: 'Data inválida. Use AAAA-MM-DD.' })
+    } else if (envio.validade <= diaBrasilia(hora)) {
+      erros.push({ campo: 'validade', mensagem: 'A validade deve ser uma data futura.' })
+    }
+    if (erros.length > 0 || !envio.arquivo || !tipo || !envio.validade) throw invalido(...erros)
+
+    const id = randomUUID()
+    const chave = `certidoes/${empresaId}/${id}/${hora.getTime()}.${EXTENSAO[tipo]}`
+    // Arquivo primeiro, registro depois: se o armazenamento falhar, nada é gravado no Firestore.
+    try {
+      await arquivos.salvar(chave, envio.arquivo, tipo)
+    } catch (e) {
+      // Log sem mensagem, sem chave do arquivo e sem dados da empresa; a resposta também não expõe detalhes.
+      req.log.error({ route: req.routeOptions.url, status: 502, ...descreverErro(e) }, 'upload de certidao falhou')
+      throw new ErroApi(502, 'ERRO_INTERNO', 'Não foi possível guardar o arquivo. Tente novamente em instantes.')
+    }
+    const nova: CertidaoRegistro = {
+      id,
+      empresaId,
+      nome,
+      validade: envio.validade,
+      arquivo: { chave, tipo, tamanho: envio.arquivo.length },
+      anteriores: [],
+    }
+    await repo.salvar(nova)
+    return reply.status(201).header('location', `${req.routeOptions.url}/${id}`).send(paraResposta(nova, hora))
+  })
+
   // Uma certidão da empresa. De outra empresa: 403 sem revelar nada dela (CT-SEG-007).
   app.get<{ Params: { certidaoId: string } }>('/certidoes/:certidaoId', async (req) => {
     exigirPapel(req, 'decisor')
@@ -95,14 +158,7 @@ export function rotasCertidoes(
 
     const hora = agora()
     const erros: DetalheErro[] = []
-    let tipo: ReturnType<typeof detectarTipo> = null
-    if (!envio.arquivo || envio.arquivo.length === 0) {
-      erros.push({ campo: 'arquivo', mensagem: 'Envie o arquivo da certidão.' })
-    } else if (envio.arquivo.length > LIMITE_BYTES) {
-      erros.push({ campo: 'arquivo', mensagem: 'O arquivo deve ter no máximo 5 MB.' })
-    } else if (!(tipo = detectarTipo(envio.arquivo))) {
-      erros.push({ campo: 'arquivo', mensagem: 'Formato inválido. Envie PDF, JPG ou PNG.' })
-    }
+    const tipo = validarArquivo(envio.arquivo, erros)
     if (!envio.validade) {
       erros.push({ campo: 'validade', mensagem: 'Informe a nova validade.' })
     } else if (!dataValida(envio.validade)) {

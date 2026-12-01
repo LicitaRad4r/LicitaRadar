@@ -9,7 +9,7 @@ export type ResultadoScore = { descartado: true; motivo: MotivoDescarte } | { de
 export const faixaDaNota = (nota: number): Faixa => (nota >= 80 ? 'alta' : nota >= 50 ? 'media' : 'baixa')
 
 const TOLERANCIA_VALOR = 0.1
-const PRAZO_MINIMO_PADRAO = 3
+export const PRAZO_MINIMO_PADRAO = 3
 
 /**
  * Score de Aderência (ADR-0008 e página Score): funil eliminatório, pesos e reescala.

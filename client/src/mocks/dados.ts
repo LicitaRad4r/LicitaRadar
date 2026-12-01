@@ -200,7 +200,14 @@ export function calcularCertidao(dados: { id: string; nome: string; validade: st
   return { ...dados, diasRestantes, status }
 }
 
-function criarEstadoInicial() {
+type EstadoDoMock = {
+  perfil: PerfilDTO
+  certidoes: CertidaoDTO[]
+  scoresVisiveis: Set<string> | null
+  acompanhamentos: AcompanhamentoDoMock[]
+}
+
+function criarEstadoInicial(): EstadoDoMock {
   const hoje = hojeEmBrasilia()
   const certidoes = [
     { id: 'cert-trabalhista', nome: 'CNDT (débitos trabalhistas)', validade: somarDias(hoje, -3) },
@@ -210,13 +217,18 @@ function criarEstadoInicial() {
     { id: 'cert-estadual', nome: 'Certidão negativa do DF', validade: somarDias(hoje, 60) },
   ].map(calcularCertidao)
 
+  /**
+   * null = nunca houve salvamento de perfil; usa todos os editais com os scores padrão.
+   * Set = IDs dos editais aprovados pelo perfil salvo (US08).
+   */
+  const scoresVisiveis: Set<string> | null = null
   const [primeiroEdital, segundoEdital] = editais()
   const acompanhamentos = [
     criarAcompanhamento(segundoEdital, 'preparando'),
     criarAcompanhamento(primeiroEdital, 'interessado'),
   ]
 
-  return { perfil: structuredClone(perfilInicial), certidoes, acompanhamentos }
+  return { perfil: structuredClone(perfilInicial), certidoes, scoresVisiveis, acompanhamentos }
 }
 
 export type AcompanhamentoDoMock = Omit<AcompanhamentoDTO, 'diasRestantes' | 'destaque' | 'encerrado'>

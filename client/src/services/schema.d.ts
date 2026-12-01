@@ -72,7 +72,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Detalha um edital */
+        /**
+         * Detalha um edital
+         * @description Lê o edital e o score da empresa do token (no máximo 2 leituras). O `id` é o mesmo do feed (número de controle do PNCP com `/` trocado por `-`); o `/` original, codificado na URL, também é aceito. Responde `404` (`NAO_ENCONTRADO`) quando o edital não existe e também quando a empresa não tem score para ele (o perfil o descartou, ou a ingestão já o removeu por encerrado). O score de outra empresa nunca aparece.
+         */
         get: operations["obterEdital"];
         put?: never;
         post?: never;
@@ -97,7 +100,7 @@ export interface paths {
         put?: never;
         /**
          * Envia uma certidão (arquivo e validade)
-         * @description Somente `decisor`. PDF, JPG ou PNG de até 5 MB. Sem validade informada, a resposta é 400 (US14).
+         * @description Somente `decisor` (`analista` recebe 403 `ACESSO_NEGADO`). PDF, JPG ou PNG de até 5 MB, conferido pelo conteúdo do arquivo, não pela extensão. `nome` (o tipo da certidão, até 100 caracteres), `arquivo` e `validade` são obrigatórios, e a validade deve ser uma data futura (horário de Brasília); qualquer falha é 400 com o campo em `detalhes`. A empresa vem só do token. O arquivo é guardado primeiro e o registro depois: se o armazenamento falhar, nada é gravado e a resposta é 502 (`ERRO_INTERNO`), sem detalhes internos (US14).
          */
         post: operations["criarCertidao"];
         delete?: never;
@@ -612,6 +615,15 @@ export interface operations {
             400: components["responses"]["Validacao"];
             401: components["responses"]["NaoAutenticado"];
             403: components["responses"]["SemEmpresa"];
+            /** @description O arquivo não pôde ser guardado (`codigo` ERRO_INTERNO). Nenhuma certidão foi criada; o envio pode ser repetido. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erro"];
+                };
+            };
         };
     };
     obterCertidao: {
