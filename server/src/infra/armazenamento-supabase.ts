@@ -7,10 +7,19 @@ export class FalhaNoArmazenamento extends Error {
   }
 }
 
+/**
+ * Chave de serviço lida do ambiente. O nome usado no Render é `SUPABASE_SERVICE_ROLE_KEY`.
+ * `SUPABASE_SERVICE_KEY` continua aceito para não quebrar um ambiente já configurado.
+ */
+export function chaveServicoSupabase(env: Record<string, string | undefined>): string | undefined {
+  const valor = (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_KEY || '').trim()
+  return valor || undefined
+}
+
 export interface OpcoesSupabase {
   /** `SUPABASE_URL`, ex.: `https://abc.supabase.co`. */
   url: string
-  /** Chave de serviço (`SUPABASE_SERVICE_KEY`), só no servidor. Nunca vai para o log nem para o front. */
+  /** Chave de serviço (`SUPABASE_SERVICE_ROLE_KEY`), só no servidor. Nunca vai para o log nem para o front. */
   chaveServico: string
   /** Bucket privado (`SUPABASE_BUCKET`). */
   bucket?: string

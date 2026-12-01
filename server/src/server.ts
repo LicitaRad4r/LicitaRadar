@@ -2,7 +2,7 @@ import { buildApp } from './app.js'
 import { definirClaimsFirebase, perfilRepoFirestore, verificarTokenFirebase } from './infra/firebase.js'
 import { acompanhamentoRepoFirestore, editalLeituraFirestore } from './infra/firestore-acompanhamentos.js'
 import { armazenamentoLocal } from './infra/armazenamento-local.js'
-import { armazenamentoSupabase } from './infra/armazenamento-supabase.js'
+import { armazenamentoSupabase, chaveServicoSupabase } from './infra/armazenamento-supabase.js'
 import { certidaoRepoFirestore } from './infra/firestore-certidoes.js'
 import { detalheEditalFirestore } from './infra/firestore-edital.js'
 import { feedRepoFirestore } from './infra/firestore-feed.js'
@@ -41,8 +41,8 @@ function escolherArmazenamento() {
     }
     return armazenamentoLocal()
   }
-  const chaveServico = process.env.SUPABASE_SERVICE_KEY
-  if (!chaveServico) throw new Error('SUPABASE_URL definida sem SUPABASE_SERVICE_KEY.')
+  const chaveServico = chaveServicoSupabase(process.env)
+  if (!chaveServico) throw new Error('SUPABASE_URL definida sem SUPABASE_SERVICE_ROLE_KEY.')
   return armazenamentoSupabase({ url, chaveServico, bucket: process.env.SUPABASE_BUCKET || undefined })
 }
 
