@@ -28,6 +28,7 @@ Esses pacotes não estão no `server/package-lock.json`. Eles vêm com o npm da 
 
 | Pacote | CVE | Severidade | Motivo | Rever em |
 | ------ | --- | ---------- | ------ | -------- |
+| cross-spawn | CVE-2026-137199 | crítica | imagem oficial ainda sem o patch; o aviso vale para o Windows, e o container roda Linux | 2026-12-27 |
 | brace-expansion 2.0.2 | CVE-2026-102276 | alta | imagem oficial ainda sem o patch | 2026-12-27 |
 | brace-expansion 2.0.2 | CVE-2026-102278 | alta | imagem oficial ainda sem o patch | 2026-12-27 |
 | brace-expansion 2.0.2 | CVE-2026-13149 | alta | imagem oficial ainda sem o patch | 2026-12-27 |
