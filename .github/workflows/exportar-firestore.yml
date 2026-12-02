@@ -1,5 +1,6 @@
 # Exporta o que não dá para reconstruir (ADR-0005) e guarda o JSON criptografado por 30 dias.
-# Editais e scores ficam de fora. O log só traz contagens. A senha e a conta não aparecem.
+# A conta é só de leitura (secret FIREBASE_SERVICE_ACCOUNT_BACKUP). Não é a chave de admin do Render.
+# Editais, scores e os arquivos do Supabase ficam de fora. O log só traz contagens.
 # O agendamento só dispara quando este arquivo está na main. workflow_dispatch serve para o ensaio.
 
 name: Exportar Firestore
@@ -30,9 +31,15 @@ jobs:
       - name: Ler Firestore e Auth
         working-directory: server
         env:
-          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BACKUP }}
           GCLOUD_PROJECT: licitaradar-13047
-        run: npm run exportar -- "$RUNNER_TEMP/firestore.json"
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "Falta o secret FIREBASE_SERVICE_ACCOUNT_BACKUP (conta só de leitura)."
+            exit 1
+          fi
+          npm run exportar -- "$RUNNER_TEMP/firestore.json"
       - name: Criptografar e apagar o JSON
         env:
           EXPORT_SENHA: ${{ secrets.EXPORT_SENHA }}

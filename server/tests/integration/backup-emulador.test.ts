@@ -4,9 +4,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { exportarBackup, importarBackup } from '../../src/backup/backup.js'
 import { iniciarFirebase } from '../../src/infra/firebase.js'
 
-// Os dois emuladores precisam estar no ar. O CI só sobe o Firestore, então o teste espera o Auth.
-// Rode com FIRESTORE_EMULATOR_HOST e FIREBASE_AUTH_EMULATOR_HOST. O projeto é outro, para não
-// regravar os usuários do seed local (a senha não vai no backup).
+// Os dois emuladores precisam estar no ar. O CI sobe os dois (`--only firestore,auth`).
+// O projeto é o do emulador. Os ids abaixo são só deste teste, e a importação não regrava o resto.
 const comEmulador = Boolean(process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST)
 
 const EMP = 'emp-backup-ensaio'
@@ -17,7 +16,7 @@ const UID = 'u-backup-ensaio'
 describe.skipIf(!comEmulador)('backup no emulador', () => {
   afterAll(async () => {
     if (!comEmulador) return
-    process.env.GCLOUD_PROJECT = 'demo-backup-ensaio'
+    process.env.GCLOUD_PROJECT ??= 'demo-licitaradar'
     iniciarFirebase()
     const db = getFirestore()
     await db.collection('empresas').doc(EMP).delete()
@@ -27,7 +26,7 @@ describe.skipIf(!comEmulador)('backup no emulador', () => {
   })
 
   it('apaga os documentos e o usuário e a importação devolve os mesmos dados', async () => {
-    process.env.GCLOUD_PROJECT = 'demo-backup-ensaio'
+    process.env.GCLOUD_PROJECT ??= 'demo-licitaradar'
     iniciarFirebase()
     const db = getFirestore()
     const auth = getAuth()
