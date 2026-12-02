@@ -1,6 +1,7 @@
 # Serviço de API que já está no Render. O nome é o do painel: LicitaRadar.
 # Não aplique este arquivo como blueprint novo: o plano gratuito é um só e isso abriria uma segunda API.
-# O Auto-Deploy do painel está em "After CI Checks Pass", o mesmo que autoDeployTrigger abaixo.
+# O Auto-Deploy do painel fica em Off. O workflow Deploy chama o deploy hook
+# só depois do CI verde. checksPass esperaria o Smoke test, e o smoke espera a API.
 # Valores secretos ficam no painel do Render (sync: false). Nenhum deles está aqui.
 
 services:
@@ -9,7 +10,7 @@ services:
     runtime: docker
     plan: free
     branch: main
-    autoDeployTrigger: checksPass
+    autoDeployTrigger: off
     dockerfilePath: ./server/Dockerfile.render
     dockerContext: ./server
     healthCheckPath: /healthz

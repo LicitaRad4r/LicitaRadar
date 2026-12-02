@@ -25,9 +25,9 @@ Nenhuma dessas contas é o JSON do Admin SDK usado pela API. Um índice novo pod
 
 O `render.yaml` na raiz descreve a API que já está no ar, com o nome do painel (`LicitaRadar`): imagem `server/Dockerfile.render`, contexto `server/`, plano free, health check `/healthz`, branch `main`. Ele não cria outro serviço. Aplicar este arquivo como blueprint novo abriria uma segunda API.
 
-O Auto-Deploy do painel está em **After CI Checks Pass**. O arquivo repete isso com `autoDeployTrigger: checksPass`. O Render só inicia o deploy da API quando os checks daquele commit na `main` passam. Conclusão `success`, `neutral` ou `skipped` conta como passou. Zero checks, ou qualquer outra conclusão, não publica.
+O Auto-Deploy do painel fica em **Off**. O arquivo repete isso com `autoDeployTrigger: off`. Quem publica a API é o workflow `Deploy`, pelo secret `RENDER_DEPLOY_HOOK_URL`, e só quando o CI da `main` termina verde. O hook manda o SHA desse commit. O `Smoke test` roda depois e confere o `/healthz`; ele não segura a publicação.
 
-O Render não escolhe quais checks espera. A porta da API são os sete jobs do workflow `CI`:
+A porta da API são os sete jobs do workflow `CI`:
 
 - `gitleaks`
 - `client (lint + build + test)`
@@ -37,7 +37,7 @@ O Render não escolhe quais checks espera. A porta da API são os sete jobs do w
 - `docker compose config`
 - `imagem (trivy)`
 
-`Deploy`, `Hosting preview`, `Smoke test` e `Ingestão PNCP` não são essa porta. No primeiro merge, olhe **Events** do serviço. Se o CI já está verde e o evento continua esperando o `Smoke test`, pare: o smoke espera a API nova e o Render espera o smoke. Aí o Auto-Deploy deixa de ser **After CI Checks Pass** e o workflow `Deploy` chama o deploy hook do serviço.
+`Deploy`, `Hosting preview`, `Smoke test` e `Ingestão PNCP` não entram nessa porta. Com um dos sete checks vermelho, o hook não é chamado e a API permanece na versão anterior. No **Events** do serviço, a publicação nova aparece como deploy do hook.
 
 A imagem usa Node 22, a mesma versão dos jobs do server no CI, e o processo roda como o usuário `node`. O job `imagem (trivy)` constrói essa imagem e falha em vulnerabilidade `CRITICAL` ou `HIGH`. Os jobs do client e do server rodam `npm audit --omit=dev --audit-level=high`. O que a imagem base ainda carrega sem correção que a gente possa aplicar está em [`docs/Testes/excecoes-seguranca.md`](Testes/excecoes-seguranca.md) e no `.trivyignore`, com prazo para rever.
 
