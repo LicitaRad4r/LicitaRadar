@@ -17,6 +17,7 @@ O workflow `Deploy` (`.github/workflows/deploy.yml`) roda depois do CI verde na 
 
 - Hosting, com o secret `FIREBASE_SERVICE_ACCOUNT_HOSTING` (papel Firebase Hosting Admin).
 - `firestore.rules` e `firestore.indexes.json`, com o secret `FIREBASE_SERVICE_ACCOUNT_FIRESTORE` (papéis Firebase Rules Admin e Cloud Datastore Index Admin). O job usa `scripts/publicar-firestore.mjs`: a conta não consulta o Service Usage, que é o que o Firebase CLI exige antes de publicar.
+- A exportação manual do Firestore, com o secret `FIREBASE_SERVICE_ACCOUNT_BACKUP` (papéis Cloud Datastore Viewer e Firebase Authentication Viewer). Essa conta só lê. A chave de admin da API continua só no Render.
 
 Nenhuma dessas contas é o JSON do Admin SDK usado pela API. Um índice novo pode levar alguns minutos para ficar pronto; o job espera até 40 minutos.
 

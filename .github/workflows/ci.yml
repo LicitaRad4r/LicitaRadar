@@ -83,7 +83,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e -- --project=chromium
 
-  # Deny-all do Firestore. O teste fala com 127.0.0.1:8080 e carrega firestore.rules.
+  # Deny-all do Firestore e a restauração do backup. Sobe Firestore e Auth.
   # Node 22, a mesma versão da imagem de produção.
   firestore-rules:
     name: firestore rules (test:int)
@@ -105,7 +105,7 @@ jobs:
       - name: Emulador e test:int
         run: |
           npx --yes firebase-tools@15.33.0 setup:emulators:firestore
-          npx --yes firebase-tools@15.33.0 --project demo-licitaradar emulators:exec --only firestore "npm run test:int --prefix server -- --reporter=default --reporter=junit --outputFile.junit=reports/junit-int.xml"
+          npx --yes firebase-tools@15.33.0 --project demo-licitaradar emulators:exec --only firestore,auth "npm run test:int --prefix server -- --reporter=default --reporter=junit --outputFile.junit=reports/junit-int.xml"
       - name: Publicar JUnit e cobertura (integracao)
         if: always()
         uses: actions/upload-artifact@v4
