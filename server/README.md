@@ -137,7 +137,7 @@ O plano Free do Supabase pausa o projeto depois de uma semana sem uso. O workflo
 
 ## Exportação do Firestore (ADR-0005)
 
-`npm run exportar -- arquivo.json` lê `empresas` (o perfil vai dentro do documento), `certidoes`, `acompanhamentos` e os usuários do Firebase Auth (uid, e-mail e claims). Editais e scores ficam de fora. A senha do usuário não entra no arquivo. O log só imprime contagens, no formato `leiturasFirestore=N`.
+`npm run exportar -- arquivo.json` lê `empresas` (o perfil vai dentro do documento), `certidoes`, `acompanhamentos` e os usuários do Firebase Auth (uid, e-mail e claims). Editais e scores ficam de fora. A senha do usuário não entra no arquivo. Os PDF, JPG e PNG das certidões ficam no Supabase e também não entram neste backup: o JSON só guarda o registro da certidão. O log só imprime contagens, no formato `leiturasFirestore=N`.
 
 `npm run importar -- arquivo.json` regrava esse JSON. Sem `FIRESTORE_EMULATOR_HOST` e `FIREBASE_AUTH_EMULATOR_HOST` o comando para e não abre o projeto real. No GitHub, o workflow `Exportar Firestore` cifra o arquivo com `openssl` e a senha do secret `EXPORT_SENHA`, e guarda o `.enc` por 30 dias.
 
