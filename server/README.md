@@ -130,10 +130,20 @@ A chave do arquivo é `certidoes/{empresaId}/{certidaoId}/{timestamp}.{ext}`. Os
 | Variável | Para quê | Padrão |
 |---|---|---|
 | `SUPABASE_URL` | liga o armazenamento no Supabase Storage (ex.: `https://abc.supabase.co`). Sem ela, os arquivos ficam em disco local (`ARQUIVOS_DIR`, padrão `./.arquivos`) | (vazio) |
-| `SUPABASE_SERVICE_KEY` | chave de serviço, **só no servidor** (secret do Render). Obrigatória se `SUPABASE_URL` existe; sem ela o servidor não sobe | (vazio) |
+| `SUPABASE_SERVICE_ROLE_KEY` | chave de serviço, **só no servidor** (secret do Render). Obrigatória se `SUPABASE_URL` existe; sem ela o servidor não sobe. O nome antigo `SUPABASE_SERVICE_KEY` ainda é lido | (vazio) |
 | `SUPABASE_BUCKET` | nome do bucket, que deve ser **privado** | `certidoes` |
 
 O disco do Render gratuito é apagado quando o serviço dorme ou reinicia: em produção, sem `SUPABASE_URL`, o servidor avisa no log e as certidões enviadas somem. O navegador nunca fala com o Supabase nem recebe a chave. Local e no CI continua o disco, sem nada a configurar. Testes: `tests/unit/certidoes-nova.test.ts` e `tests/unit/armazenamento-supabase.test.ts`.
+
+O plano Free do Supabase pausa o projeto depois de uma semana sem uso. O workflow `Supabase keepalive` lista o bucket a cada 3 dias (ADR-0014) e usa a variável `SUPABASE_URL` e o secret `SUPABASE_SERVICE_ROLE_KEY` do GitHub. Os valores não ficam no repositório.
+
+## Exportação do Firestore (ADR-0005)
+
+`npm run exportar -- arquivo.json` lê `empresas` (o perfil vai dentro do documento), `certidoes`, `acompanhamentos` e os usuários do Firebase Auth (uid, e-mail e claims). Editais e scores ficam de fora. A senha do usuário não entra no arquivo. Os PDF, JPG e PNG das certidões ficam no Supabase e também não entram neste backup: o JSON só guarda o registro da certidão. O log só imprime contagens, no formato `leiturasFirestore=N`.
+
+No GitHub a conta é o secret `FIREBASE_SERVICE_ACCOUNT_BACKUP`, só de leitura: papéis **Cloud Datastore Viewer** e **Firebase Authentication Viewer**. Não é o `FIREBASE_SERVICE_ACCOUNT_JSON` do Render, que administra o projeto.
+
+`npm run importar -- arquivo.json` regrava esse JSON. Sem `FIRESTORE_EMULATOR_HOST` e `FIREBASE_AUTH_EMULATOR_HOST` o comando para e não abre o projeto real. No GitHub, o workflow `Exportar Firestore` cifra o arquivo com `openssl` e a senha do secret `EXPORT_SENHA`, e guarda o `.enc` por 30 dias. O repositório é público: quem está logado no GitHub consegue baixar esse artefato. A senha precisa ser longa e aleatória (`openssl rand -base64 32`) e ficar guardada fora do GitHub, com pelo menos duas pessoas do time. Ela não entra no repositório.
 
 ## Acompanhamentos (Kanban, US20)
 Código em `src/acompanhamento` (regras, rotas, repositório) e `src/infra/firestore-acompanhamentos.ts`. Valem para `decisor` e `analista`; a empresa vem só do token.

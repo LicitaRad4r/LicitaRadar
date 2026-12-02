@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { armazenamentoSupabase, FalhaNoArmazenamento } from '../../src/infra/armazenamento-supabase.js'
+import { armazenamentoSupabase, chaveServicoSupabase, FalhaNoArmazenamento } from '../../src/infra/armazenamento-supabase.js'
 
 const CHAVE_JWT = 'eyJhbGciOi.service-role.assinatura'
 const CHAVE_NOVA = 'sb_secret_abc123'
@@ -17,6 +17,16 @@ function falso(resposta: () => Response | Promise<Response>) {
   }) as unknown as typeof fetch
   return { chamadas, fetchFn }
 }
+
+describe('chaveServicoSupabase', () => {
+  it('prefere o nome do Render e ainda aceita o nome antigo', () => {
+    expect(chaveServicoSupabase({ SUPABASE_SERVICE_ROLE_KEY: ' sb_secret_abc123 ' })).toBe('sb_secret_abc123')
+    expect(chaveServicoSupabase({ SUPABASE_SERVICE_KEY: 'eyJhbGciOi.service-role.assinatura' })).toBe(CHAVE_JWT)
+    expect(chaveServicoSupabase({ SUPABASE_SERVICE_ROLE_KEY: 'nova', SUPABASE_SERVICE_KEY: 'antiga' })).toBe('nova')
+    expect(chaveServicoSupabase({})).toBeUndefined()
+    expect(chaveServicoSupabase({ SUPABASE_SERVICE_ROLE_KEY: '  ' })).toBeUndefined()
+  })
+})
 
 describe('armazenamentoSupabase', () => {
   it('envia o arquivo por POST ao bucket privado, sem sobrescrever, com a chave de serviço', async () => {

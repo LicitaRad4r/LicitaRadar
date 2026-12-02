@@ -1,0 +1,62 @@
+# Exporta o que não dá para reconstruir (ADR-0005) e guarda o JSON criptografado por 30 dias.
+# A conta é só de leitura (secret FIREBASE_SERVICE_ACCOUNT_BACKUP). Não é a chave de admin do Render.
+# Editais, scores e os arquivos do Supabase ficam de fora. O log só traz contagens.
+# O agendamento só dispara quando este arquivo está na main. workflow_dispatch serve para o ensaio.
+
+name: Exportar Firestore
+
+on:
+  schedule:
+    # Segunda-feira, 12:00 UTC.
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exportar:
+    name: exportar e criptografar
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - name: Ler Firestore e Auth
+        working-directory: server
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BACKUP }}
+          GCLOUD_PROJECT: licitaradar-13047
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "Falta o secret FIREBASE_SERVICE_ACCOUNT_BACKUP (conta só de leitura)."
+            exit 1
+          fi
+          npm run exportar -- "$RUNNER_TEMP/firestore.json"
+      - name: Criptografar e apagar o JSON
+        env:
+          EXPORT_SENHA: ${{ secrets.EXPORT_SENHA }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EXPORT_SENHA" ]; then
+            echo "Falta o secret EXPORT_SENHA."
+            exit 1
+          fi
+          openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt \
+            -pass env:EXPORT_SENHA \
+            -in "$RUNNER_TEMP/firestore.json" \
+            -out "$RUNNER_TEMP/firestore.json.enc"
+          rm -f "$RUNNER_TEMP/firestore.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firestore-backup
+          path: ${{ runner.temp }}/firestore.json.enc
+          retention-days: 30
+          if-no-files-found: error
