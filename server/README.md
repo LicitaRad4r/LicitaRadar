@@ -128,10 +128,12 @@ A chave do arquivo é `certidoes/{empresaId}/{certidaoId}/{timestamp}.{ext}`. Os
 | Variável | Para quê | Padrão |
 |---|---|---|
 | `SUPABASE_URL` | liga o armazenamento no Supabase Storage (ex.: `https://abc.supabase.co`). Sem ela, os arquivos ficam em disco local (`ARQUIVOS_DIR`, padrão `./.arquivos`) | (vazio) |
-| `SUPABASE_SERVICE_KEY` | chave de serviço, **só no servidor** (secret do Render). Obrigatória se `SUPABASE_URL` existe; sem ela o servidor não sobe | (vazio) |
+| `SUPABASE_SERVICE_ROLE_KEY` | chave de serviço, **só no servidor** (secret do Render). Obrigatória se `SUPABASE_URL` existe; sem ela o servidor não sobe. O nome antigo `SUPABASE_SERVICE_KEY` ainda é lido | (vazio) |
 | `SUPABASE_BUCKET` | nome do bucket, que deve ser **privado** | `certidoes` |
 
 O disco do Render gratuito é apagado quando o serviço dorme ou reinicia: em produção, sem `SUPABASE_URL`, o servidor avisa no log e as certidões enviadas somem. O navegador nunca fala com o Supabase nem recebe a chave. Local e no CI continua o disco, sem nada a configurar. Testes: `tests/unit/certidoes-nova.test.ts` e `tests/unit/armazenamento-supabase.test.ts`.
+
+O plano Free do Supabase pausa o projeto depois de uma semana sem uso. O workflow `Supabase keepalive` lista o bucket a cada 3 dias (ADR-0014) e usa a variável `SUPABASE_URL` e o secret `SUPABASE_SERVICE_ROLE_KEY` do GitHub. Os valores não ficam no repositório.
 
 ## Exportação do Firestore (ADR-0005)
 
