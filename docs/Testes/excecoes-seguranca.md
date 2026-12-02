@@ -28,6 +28,8 @@ Esses pacotes não estão no `server/package-lock.json`. Eles vêm com o npm da 
 
 | Pacote | CVE | Severidade | Motivo | Rever em |
 | ------ | --- | ---------- | ------ | -------- |
+| tar 7.5.22 | CVE-2026-140234, CVE-2026-140235, CVE-2026-140236, CVE-2026-140238, CVE-2026-140239, CVE-2026-140240, CVE-2026-140241, CVE-2026-140242, CVE-2026-140244, CVE-2026-140245, CVE-2026-140246, CVE-2026-140247, CVE-2026-140248, CVE-2026-140249, CVE-2026-140250, CVE-2026-140251, CVE-2026-140252 | alta | vem dentro do npm da imagem oficial. A correção publicada é o tar 7.5.24 ou 8.x, e a tag `node:22-bookworm-slim` ainda traz 7.5.22 | 2026-12-27 |
+| cross-spawn | CVE-2026-137199 | crítica | imagem oficial ainda sem o patch; o aviso vale para o Windows, e o container roda Linux | 2026-12-27 |
 | brace-expansion 2.0.2 | CVE-2026-102276 | alta | imagem oficial ainda sem o patch | 2026-12-27 |
 | brace-expansion 2.0.2 | CVE-2026-102278 | alta | imagem oficial ainda sem o patch | 2026-12-27 |
 | brace-expansion 2.0.2 | CVE-2026-13149 | alta | imagem oficial ainda sem o patch | 2026-12-27 |

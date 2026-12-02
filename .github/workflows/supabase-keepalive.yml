@@ -1,0 +1,31 @@
+# Lista o bucket a cada 3 dias para o plano Free do Supabase não pausar o projeto (ADR-0014).
+# A pausa acontece depois de 7 dias sem uso. A URL e a chave ficam na variável e no secret do GitHub.
+# Este workflow não entra no CI e não segura o deploy.
+
+name: Supabase keepalive
+
+on:
+  schedule:
+    # 12:00 UTC, a cada 3 dias do mês.
+    - cron: "0 12 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  listar:
+    name: listar bucket certidoes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Listar o bucket
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: certidoes
+        run: node scripts/manter-supabase-ativo.mjs
