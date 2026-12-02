@@ -105,7 +105,6 @@ jobs:
       - name: Emulador e test:int
         run: |
           npx --yes firebase-tools@15.33.0 setup:emulators:firestore
-          npx --yes firebase-tools@15.33.0 setup:emulators:auth
           npx --yes firebase-tools@15.33.0 --project demo-licitaradar emulators:exec --only firestore,auth "npm run test:int --prefix server -- --reporter=default --reporter=junit --outputFile.junit=reports/junit-int.xml"
       - name: Publicar JUnit e cobertura (integracao)
         if: always()
