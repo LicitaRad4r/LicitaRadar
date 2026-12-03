@@ -25,6 +25,15 @@
         { "fieldPath": "etapa", "order": "ASCENDING" },
         { "fieldPath": "prazoEm", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "scores",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "empresaId", "order": "ASCENDING" },
+        { "fieldPath": "nota", "order": "DESCENDING" },
+        { "fieldPath": "editalId", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []
