@@ -4,6 +4,7 @@ import type { PerfilDados } from '../perfil/schema.js'
 import { PerfilEntrada } from '../perfil/schema.js'
 import { calcularScore, type ResultadoScore } from '../score/score.js'
 import type { FontePncp } from './cliente-pncp.js'
+import { resumirEstado, type EstadoIngestao, type OndeParou } from './estado.js'
 import { filtroDosPerfis } from './filtro.js'
 import { normalizarContratacao, type MotivoIgnorado } from './pncp.js'
 
@@ -24,6 +25,10 @@ export interface IngestaoRepo {
   editaisExistentes(ids: string[]): Promise<Map<string, Edital>>
   /** Lê os scores que já estão gravados para os pares pedidos. A chave do mapa é `empresaId_editalId`. */
   scoresExistentes(pares: ParEmpresaEdital[]): Promise<Map<string, RegistroScore>>
+  /** Lê onde a ingestão parou (1 leitura). `null` se nunca gravou, ou se o documento não está bem formado. */
+  lerEstado(): Promise<EstadoIngestao | null>
+  /** Guarda onde a ingestão parou (1 escrita, sempre no mesmo documento). */
+  gravarEstado(estado: EstadoIngestao): Promise<void>
   gravarEditais(editais: Edital[]): Promise<void>
   gravarScores(scores: RegistroScore[]): Promise<void>
   /** Remove scores que existem e agora são descartados (o edital mudou, por exemplo). Só chamar com scores existentes. */
@@ -42,6 +47,8 @@ export interface ResultadoIngestao {
   falhasPncp: string[]
   /** O que foi pedido ao PNCP, a partir dos perfis. `null` na busca nacional (padrão) e quando nenhuma empresa tem perfil válido com a busca por perfil ligada (nada foi buscado). */
   busca: { ufs: string[] | null; modalidades: number[] } | null
+  /** Até que página cada consulta foi lida e se a execução continuou a anterior. `null` quando a fonte não pagina ou nada foi buscado. */
+  ondeParou: OndeParou | null
   empresas: number
   editaisLidos: number
   editaisGravados: number
@@ -90,7 +97,7 @@ const CAMPOS_EDITAL = ['objeto', 'descricao', 'orgao', 'uf', 'municipio', 'modal
 const mesmoEdital = (a: Edital, b: Edital) => CAMPOS_EDITAL.every((c) => a[c] === b[c])
 const mesmoScore = (a: RegistroScore, b: RegistroScore) => a.nota === b.nota && a.faixa === b.faixa
 
-const zerado = (): Omit<ResultadoIngestao, 'recebidas' | 'ignoradas' | 'falhasPncp' | 'busca' | 'empresas'> => ({
+const zerado = (): Omit<ResultadoIngestao, 'recebidas' | 'ignoradas' | 'falhasPncp' | 'busca' | 'ondeParou' | 'empresas'> => ({
   foraDaJanela: 0,
   descartadosPeloTeto: 0,
   editaisLidos: 0,
@@ -111,7 +118,8 @@ const zerado = (): Omit<ResultadoIngestao, 'recebidas' | 'ignoradas' | 'falhasPn
  *    sem nenhuma empresa com perfil válido, nada é buscado nem gravado.
  * 2. Só com a busca por perfil: editais que vencem antes do prazo mínimo de todos os perfis (a janela) não são gravados.
  * 3. Teto de editais por execução: ficam os que servem a alguma empresa e, entre eles, os mais recentes.
- * 4. Antes de gravar, lê o que já existe: edital ou score igual não é regravado e só se remove score que existe.
+ * 4. A fonte lê o PNCP até o teto de páginas por consulta e devolve onde parou; a próxima execução continua dali (`estado.ts`).
+ * 5. Antes de gravar, lê o que já existe: edital ou score igual não é regravado e só se remove score que existe.
  * Idempotente: o id do edital vem do número de controle do PNCP e o do score é `empresa_edital`.
  */
 export async function executarIngestao(deps: DependenciasIngestao): Promise<ResultadoIngestao> {
@@ -124,13 +132,15 @@ export async function executarIngestao(deps: DependenciasIngestao): Promise<Resu
   const empresas = todas.filter((e) => PerfilEntrada.safeParse(e.perfil).success)
   // Busca por perfil sem nenhum perfil válido: não há o que pedir ao PNCP. Na busca nacional os editais entram mesmo assim.
   if (empresas.length === 0 && porPerfil) {
-    return { recebidas: 0, ignoradas, falhasPncp: [], busca: null, empresas: 0, ...zerado(), leituras: todas.length }
+    return { recebidas: 0, ignoradas, falhasPncp: [], busca: null, ondeParou: null, empresas: 0, ...zerado(), leituras: todas.length }
   }
 
   const filtro = porPerfil ? filtroDosPerfis(empresas.map((e) => e.perfil)) : null
   const busca = filtro ? { ufs: filtro.ufs, modalidades: filtro.modalidades } : null
   const prazoMinimoDiasUteis = filtro?.prazoMinimoDiasUteis ?? 0
-  const { contratacoes, falhas } = await deps.fonte(agora, busca ?? undefined)
+  // Onde a execução anterior parou: a fonte continua dali (1 leitura).
+  const estadoAnterior = await deps.repo.lerEstado()
+  const { contratacoes, falhas, estado, retomou } = await deps.fonte(agora, busca ?? undefined, estadoAnterior)
 
   const porId = new Map<string, Edital>()
   for (const bruta of contratacoes) {
@@ -186,6 +196,8 @@ export async function executarIngestao(deps: DependenciasIngestao): Promise<Resu
   if (editaisAGravar.length > 0) await deps.repo.gravarEditais(editaisAGravar)
   if (scoresAGravar.length > 0) await deps.repo.gravarScores(scoresAGravar)
   if (scoresARemover.length > 0) await deps.repo.removerScores(scoresARemover)
+  // O cursor só avança depois de gravar: se algo acima falhar, a próxima execução lê as mesmas páginas (a gravação é idempotente).
+  if (estado) await deps.repo.gravarEstado(estado)
 
   return {
     recebidas: contratacoes.length,
@@ -194,6 +206,7 @@ export async function executarIngestao(deps: DependenciasIngestao): Promise<Resu
     descartadosPeloTeto,
     falhasPncp: falhas,
     busca,
+    ondeParou: estado ? resumirEstado(estado, retomou ?? false) : null,
     empresas: empresas.length,
     editaisLidos: editais.length,
     editaisGravados: editaisAGravar.length,
@@ -202,7 +215,7 @@ export async function executarIngestao(deps: DependenciasIngestao): Promise<Resu
     scoresGravados: scoresAGravar.length,
     scoresSemMudanca,
     scoresRemovidos: scoresARemover.length,
-    leituras: todas.length + editais.length + pares.length,
-    escritas: editaisAGravar.length + scoresAGravar.length + scoresARemover.length,
+    leituras: todas.length + 1 + editais.length + pares.length,
+    escritas: editaisAGravar.length + scoresAGravar.length + scoresARemover.length + (estado ? 1 : 0),
   }
 }

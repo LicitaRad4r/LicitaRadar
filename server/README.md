@@ -79,7 +79,17 @@ O que a ingestão faz, nesta ordem:
 4. **Teto por execução** (`INGEST_MAX_EDITAIS`, padrão 500): ficam primeiro os editais que servem a alguma empresa e, entre eles, os mais recentes. O que passa do teto fica de fora desta rodada (`descartadosPeloTeto`).
 5. **Compara antes de gravar.** Lê só os editais e scores do lote (`getAll`, nunca a coleção inteira) e escreve só o que é novo ou mudou (`editais/{id}`, id = número de controle do PNCP sem `/`; `scores/{empresaId}_{editalId}`). Só remove o score que existe e que passou a ser descartado. Rodar de novo com os mesmos dados não escreve nada.
 
-A resposta do job traz o resumo: `recebidas`, `ignoradas`, `foraDaJanela`, `descartadosPeloTeto`, `falhasPncp`, `busca` (UFs e modalidades pedidas; `null` na busca nacional), `empresas`, e, para editais e scores, `...Lidos`, `...Gravados`, `...SemMudanca` (scores também `scoresRemovidos`), mais `leituras` e `escritas` (documentos do Firestore nesta execução).
+A resposta do job traz o resumo: `recebidas`, `ignoradas`, `foraDaJanela`, `descartadosPeloTeto`, `falhasPncp`, `busca` (UFs e modalidades pedidas; `null` na busca nacional), `ondeParou` (ver abaixo), `empresas`, e, para editais e scores, `...Lidos`, `...Gravados`, `...SemMudanca` (scores também `scoresRemovidos`), mais `leituras` e `escritas` (documentos do Firestore nesta execução).
+
+### Onde a ingestão parou (retomada)
+O teto `PNCP_MAX_PAGINAS` limita cada execução, mas não perde o resto: a execução seguinte **continua da página em que a anterior parou**, em vez de recomeçar sempre da página 1.
+- O cursor de cada consulta (modalidade × UF) fica num único documento, `ingestao/estado` (`src/ingestao/estado.ts`): próxima página, total de páginas e se a consulta terminou. Custo: **+1 leitura e +1 escrita por execução**.
+- Falha na página 3: as páginas 1 e 2 já lidas seguem para a gravação, o cursor fica na 3 e a falha aparece em `falhasPncp`. A próxima execução começa na 3.
+- Consulta que terminou não é lida de novo enquanto outra do mesmo ciclo não terminar. Quando **todas** terminam, o ciclo acaba e a execução seguinte recomeça da página 1, com a `dataFinal` do dia.
+- Durante um ciclo a `dataFinal` fica a mesma (a paginação do PNCP não anda). Ciclo com mais de 7 dias, ou documento de estado mal formado, recomeça da página 1. Consulta nova (um perfil passou a pedir outra UF) começa na página 1.
+- O cursor só é gravado **depois** de editais e scores: se a gravação falhar, a próxima execução lê as mesmas páginas (a gravação é idempotente, nada duplica). O documento só é escrito por esta rota (as regras do Firestore negam o acesso direto).
+- `ondeParou` no resumo: `retomou` (continuou um ciclo ou começou um novo) e, por consulta, `ultimaPagina`, `totalPaginas` e `situacao` (`em_andamento` ou `concluida`). Fonte `fixtures` não pagina, então vem `null`.
+- Para recomeçar à força, apague o documento `ingestao/estado`.
 
 ### Variáveis de ambiente
 | Variável | Para quê | Padrão |
@@ -88,7 +98,7 @@ A resposta do job traz o resumo: `recebidas`, `ignoradas`, `foraDaJanela`, `desc
 | `INGEST_FONTE` | `pncp` (API real) ou `fixtures` (demonstração, sem internet) | `pncp` |
 | `INGEST_PERMITIR_FIXTURES` | `true` para usar fixtures fora do emulador (demo em ambiente real) | não definido |
 | `PNCP_DIAS_A_FRENTE` | `dataFinal` da consulta = hoje + N dias | 30 |
-| `PNCP_MAX_PAGINAS` | teto de páginas por modalidade | 3 |
+| `PNCP_MAX_PAGINAS` | teto de páginas por consulta **em cada execução** (o que sobra fica para a próxima) | 3 |
 | `PNCP_INTERVALO_MS` | pausa entre requisições ao PNCP (limite de taxa) | 5000 |
 | `INGEST_BUSCA_POR_PERFIL` | `true` liga a busca por perfil e a janela de prazo (ver passo 1) | desligada (busca nacional) |
 | `INGEST_MAX_EDITAIS` | teto de editais por execução (inteiro maior que zero) | 500 |
@@ -96,7 +106,7 @@ A resposta do job traz o resumo: `recebidas`, `ignoradas`, `foraDaJanela`, `desc
 | `PNCP_BASE_URL` | base da API de consulta | `https://pncp.gov.br/api/consulta` |
 
 ### Cota do Firestore (20 mil escritas e 50 mil leituras por dia, plano gratuito)
-Com `E` editais por execução e `C` empresas, uma execução faz no máximo `E × (1 + C)` escritas (cada edital e cada par empresa × edital é gravado ou removido, nunca os dois) e `C + E × (1 + C)` leituras. O pior caso é a primeira rodada; depois só mudanças são escritas. Com o padrão `E = 500` e uma execução por dia:
+Com `E` editais por execução e `C` empresas, uma execução faz no máximo `E × (1 + C)` escritas (cada edital e cada par empresa × edital é gravado ou removido, nunca os dois) e `C + E × (1 + C)` leituras. O pior caso é a primeira rodada; depois só mudanças são escritas. (O documento de retomada soma mais 1 leitura e 1 escrita por execução.) Com o padrão `E = 500` e uma execução por dia:
 
 | Empresas (`C`) | Escritas no pior caso | Cabe em 20 mil/dia? |
 |---|---|---|

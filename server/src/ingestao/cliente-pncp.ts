@@ -1,10 +1,15 @@
-import { diaBrasilia, somarDias } from '../dominio/tempo.js'
+import { diaBrasilia, diasCorridos, somarDias } from '../dominio/tempo.js'
+import { chaveDaConsulta, IDADE_MAXIMA_DO_CICLO_DIAS, type CursorConsulta, type EstadoIngestao } from './estado.js'
 import { CODIGOS_MODALIDADE_PADRAO } from './pncp.js'
 
 /** Resultado de uma busca: contratações brutas (ainda não validadas) e as modalidades que falharam. */
 export interface BuscaPncp {
   contratacoes: unknown[]
   falhas: string[]
+  /** Onde cada consulta parou, para a próxima execução continuar. Fontes que não paginam (fixtures) não informam. */
+  estado?: EstadoIngestao
+  /** `true` quando continuou o ciclo guardado em `estado`; `false` quando começou um ciclo novo. */
+  retomou?: boolean
 }
 
 /**
@@ -17,14 +22,15 @@ export interface FiltroBusca {
   modalidades: number[]
 }
 
-export type FontePncp = (agora: Date, filtro?: FiltroBusca) => Promise<BuscaPncp>
+/** `anterior`: o estado guardado pela execução passada (`null` se não há). */
+export type FontePncp = (agora: Date, filtro?: FiltroBusca, anterior?: EstadoIngestao | null) => Promise<BuscaPncp>
 
 export interface OpcoesClientePncp {
   /** Base da API de consulta. Padrão: https://pncp.gov.br/api/consulta */
   baseUrl?: string
   /** Quantos dias à frente entram na busca (`dataFinal` da consulta de propostas em aberto). */
   diasAFrente?: number
-  /** Teto de páginas por modalidade, para o job caber no tempo de uma requisição. */
+  /** Teto de páginas por consulta em cada execução, para o job caber no tempo de uma requisição. O que sobra fica para a próxima. */
   maxPaginas?: number
   tamanhoPagina?: number
   modalidades?: number[]
@@ -145,20 +151,41 @@ export function criarFontePncp(opcoes: OpcoesClientePncp = {}): FontePncp {
     throw ultimo
   }
 
-  return async (agora, filtro) => {
-    const dataFinal = aaaammdd(somarDias(diaBrasilia(agora), diasAFrente))
+  return async (agora, filtro, anterior) => {
+    const hoje = diaBrasilia(agora)
     const contratacoes: unknown[] = []
     const falhas: string[] = []
 
     // Uma consulta por modalidade e, quando os perfis limitam a UF, por UF (o PNCP filtra por `uf` no servidor).
     const modalidadesDaBusca = filtro?.modalidades ?? modalidades
     const ufsDaBusca: Array<string | null> = filtro?.ufs ?? [null]
-    const consultas = modalidadesDaBusca.flatMap((codigo) => ufsDaBusca.map((uf) => ({ codigo, uf })))
+    const consultas = modalidadesDaBusca.flatMap((codigo) =>
+      ufsDaBusca.map((uf) => ({ codigo, uf, chave: chaveDaConsulta(codigo, uf) })),
+    )
+
+    // Continua o ciclo guardado, salvo se ele já acabou (todas as consultas concluídas) ou ficou velho: aí recomeça da página 1.
+    const ciclo =
+      anterior &&
+      diasCorridos(anterior.iniciadoEm, hoje) <= IDADE_MAXIMA_DO_CICLO_DIAS &&
+      consultas.some(({ chave }) => !anterior.consultas[chave]?.concluida)
+        ? anterior
+        : null
+    const dataFinal = ciclo?.dataFinal ?? aaaammdd(somarDias(hoje, diasAFrente))
+    const novo: EstadoIngestao = { dataFinal, iniciadoEm: ciclo?.iniciadoEm ?? hoje, atualizadoEm: hoje, consultas: {} }
 
     let primeira = true
-    for (const { codigo, uf } of consultas) {
+    for (const { codigo, uf, chave } of consultas) {
+      const guardado = ciclo?.consultas[chave]
+      // Já terminou neste ciclo: não busca de novo até as outras consultas terminarem.
+      if (guardado?.concluida) {
+        novo.consultas[chave] = guardado
+        continue
+      }
+      const cursor: CursorConsulta = { proximaPagina: guardado?.proximaPagina ?? 1, totalPaginas: guardado?.totalPaginas ?? null, concluida: false }
+      novo.consultas[chave] = cursor
+      const ultimaDestaExecucao = cursor.proximaPagina + maxPaginas - 1
       try {
-        for (let pagina = 1; pagina <= maxPaginas; pagina++) {
+        for (let pagina = cursor.proximaPagina; pagina <= ultimaDestaExecucao; pagina++) {
           const url = `${baseUrl.replace(/\/$/, '')}/v1/contratacoes/proposta?${new URLSearchParams({
             dataFinal,
             codigoModalidadeContratacao: String(codigo),
@@ -170,10 +197,19 @@ export function criarFontePncp(opcoes: OpcoesClientePncp = {}): FontePncp {
           if (!primeira) await esperar(intervaloMs)
           primeira = false
           const resposta = await buscarPagina(url)
-          if (!resposta || !Array.isArray(resposta.data) || resposta.data.length === 0) break
+          if (!resposta || !Array.isArray(resposta.data) || resposta.data.length === 0) {
+            cursor.concluida = true
+            break
+          }
           contratacoes.push(...resposta.data)
+          // O cursor só avança depois da página lida: se a próxima falhar, a execução seguinte recomeça nela.
+          cursor.proximaPagina = pagina + 1
+          if (resposta.totalPaginas !== undefined) cursor.totalPaginas = resposta.totalPaginas
           const restantes = resposta.paginasRestantes ?? (resposta.totalPaginas !== undefined ? resposta.totalPaginas - pagina : 0)
-          if (restantes <= 0) break
+          if (restantes <= 0) {
+            cursor.concluida = true
+            break
+          }
         }
       } catch (e) {
         falhas.push(`modalidade ${codigo}${uf ? ` (${uf})` : ''}: ${descreverFalha(e)}`)
@@ -182,6 +218,6 @@ export function criarFontePncp(opcoes: OpcoesClientePncp = {}): FontePncp {
 
     // Só é erro quando nada foi coletado: se algumas páginas vieram, a ingestão segue e as falhas são informadas.
     if (consultas.length > 0 && falhas.length === consultas.length && contratacoes.length === 0) throw new ErroPncp(null, `Nenhuma modalidade pôde ser consultada no PNCP. ${falhas.join('; ')}`)
-    return { contratacoes, falhas }
+    return { contratacoes, falhas, estado: novo, retomou: ciclo !== null }
   }
 }

@@ -7,6 +7,7 @@ import type { Edital, RegistroScore } from '../../src/dominio/edital.js'
 import { criarFontePncp, opcoesPncpDoAmbiente } from '../../src/ingestao/cliente-pncp.js'
 import { contratacoesFixture, fonteFixture } from '../../src/ingestao/fixtures.js'
 import { dataComFuso, idDoEdital, normalizarContratacao } from '../../src/ingestao/pncp.js'
+import { lerEstadoSeguro, type EstadoIngestao } from '../../src/ingestao/estado.js'
 import { buscaPorPerfilDoAmbiente, executarIngestao, MAX_EDITAIS_PADRAO, maxEditaisDoAmbiente, type IngestaoRepo, type ResultadoIngestao } from '../../src/ingestao/servico.js'
 import { PerfilEntrada, type PerfilDados } from '../../src/perfil/schema.js'
 import { EMPRESAS } from '../../src/seed/golden.js'
@@ -245,13 +246,149 @@ describe('cliente do PNCP', () => {
   })
 })
 
+
+describe('ingestão que retoma de onde parou (card #84)', () => {
+  const total = 5 // o PNCP tem 5 páginas de uma contratação cada
+  const contratacao = (n: number) => ({ numeroControlePNCP: `00394460000141-1-${String(n).padStart(6, '0')}/2026`, n })
+  const resposta = (corpo: unknown, status = 200) =>
+    status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } })
+  const semEspera = async () => {}
+
+  /** PNCP de mentira com 5 páginas na modalidade 6; `falhar` faz a página falhar (500) enquanto estiver definida. */
+  function pncp(falhar: { pagina?: number } = {}) {
+    const pedidas: Array<{ pagina: number; dataFinal: string }> = []
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const u = new URL(String(url))
+      const pagina = Number(u.searchParams.get('pagina'))
+      pedidas.push({ pagina, dataFinal: u.searchParams.get('dataFinal')! })
+      if (falhar.pagina === pagina) return resposta({}, 500)
+      if (pagina > total) return resposta(null, 204)
+      return resposta({ data: [contratacao(pagina)], totalPaginas: total, paginasRestantes: total - pagina })
+    })
+    return { fetchImpl: fetchImpl as unknown as typeof fetch, pedidas }
+  }
+  const fonteDe = (p: ReturnType<typeof pncp>, extra: object = {}) =>
+    criarFontePncp({ modalidades: [6], maxPaginas: 2, tentativas: 1, fetchImpl: p.fetchImpl, esperar: semEspera, ...extra })
+  const numeros = (b: { contratacoes: unknown[] }) => b.contratacoes.map((c) => (c as { n: number }).n)
+
+  it('5 páginas com teto de 2 por execução: 3 execuções leem 1-2, 3-4 e 5, sem repetir página', async () => {
+    const p = pncp()
+    const fonte = fonteDe(p)
+    const filtro = { ufs: null, modalidades: [6] }
+
+    const e1 = await fonte(agora, filtro, null)
+    expect(numeros(e1)).toEqual([1, 2])
+    expect(e1.retomou).toBe(false)
+    expect(e1.estado!.consultas['6:BR']).toEqual({ proximaPagina: 3, totalPaginas: 5, concluida: false })
+
+    const e2 = await fonte(agora, filtro, e1.estado)
+    expect(numeros(e2)).toEqual([3, 4])
+    expect(e2.retomou).toBe(true)
+
+    const e3 = await fonte(agora, filtro, e2.estado)
+    expect(numeros(e3)).toEqual([5])
+    expect(e3.estado!.consultas['6:BR']).toMatchObject({ proximaPagina: 6, concluida: true })
+
+    expect(p.pedidas.map((x) => x.pagina)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('falha na página 3: guarda que leu até a 2 e a execução seguinte recomeça na 3', async () => {
+    const falha = { pagina: 3 as number | undefined }
+    const p = pncp(falha)
+    const fonte = fonteDe(p, { maxPaginas: 5 })
+    const filtro = { ufs: null, modalidades: [6] }
+
+    const e1 = await fonte(agora, filtro, null)
+    expect(numeros(e1)).toEqual([1, 2]) // as páginas lidas antes da falha não se perdem
+    expect(e1.falhas).toEqual(['modalidade 6: HTTP 500'])
+    expect(e1.estado!.consultas['6:BR']).toEqual({ proximaPagina: 3, totalPaginas: 5, concluida: false })
+
+    falha.pagina = undefined
+    p.pedidas.length = 0
+    const e2 = await fonte(agora, filtro, e1.estado)
+    expect(p.pedidas.map((x) => x.pagina)).toEqual([3, 4, 5]) // não volta à 1
+    expect(numeros(e2)).toEqual([3, 4, 5])
+    expect(e2.falhas).toEqual([])
+  })
+
+  it('consulta concluída não é lida de novo enquanto outra do ciclo não terminou; terminado o ciclo, recomeça na página 1', async () => {
+    const pedidas: string[] = []
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const u = new URL(String(url))
+      const cod = u.searchParams.get('codigoModalidadeContratacao')
+      const pagina = Number(u.searchParams.get('pagina'))
+      pedidas.push(`${cod}/${pagina}`)
+      // modalidade 8 tem 1 página; a 6 tem 3.
+      const paginas = cod === '8' ? 1 : 3
+      return resposta({ data: [contratacao(pagina)], totalPaginas: paginas, paginasRestantes: paginas - pagina })
+    })
+    const fonte = criarFontePncp({ maxPaginas: 2, tentativas: 1, fetchImpl: fetchImpl as unknown as typeof fetch, esperar: semEspera })
+    const filtro = { ufs: null, modalidades: [6, 8] }
+
+    const e1 = await fonte(agora, filtro, null)
+    expect(pedidas).toEqual(['6/1', '6/2', '8/1'])
+    expect(e1.estado!.consultas['8:BR']!.concluida).toBe(true)
+
+    pedidas.length = 0
+    const e2 = await fonte(agora, filtro, e1.estado)
+    expect(pedidas).toEqual(['6/3']) // a 8 já terminou neste ciclo
+    expect(e2.estado!.consultas['6:BR']!.concluida).toBe(true)
+
+    pedidas.length = 0
+    const e3 = await fonte(agora, filtro, e2.estado) // tudo concluído: ciclo novo
+    expect(e3.retomou).toBe(false)
+    expect(pedidas).toEqual(['6/1', '6/2', '8/1'])
+  })
+
+  it('o ciclo mantém a mesma dataFinal; um ciclo novo usa a data do dia', async () => {
+    const p = pncp()
+    const fonte = fonteDe(p)
+    const filtro = { ufs: null, modalidades: [6] }
+    const e1 = await fonte(agora, filtro, null)
+    const amanha = new Date(agora.getTime() + 24 * 3600_000)
+    await fonte(amanha, filtro, e1.estado)
+    expect(new Set(p.pedidas.map((x) => x.dataFinal))).toEqual(new Set(['20261203'])) // a de amanhã (20261204) não entra no meio do ciclo
+    const fim = await fonte(amanha, filtro, (await fonte(amanha, filtro, e1.estado)).estado)
+    expect(fim.estado!.dataFinal).toBe('20261203')
+    const novo = await fonte(amanha, filtro, fim.estado)
+    expect(novo.estado!.dataFinal).toBe('20261204')
+  })
+
+  it('ciclo velho (mais de 7 dias) recomeça da página 1', async () => {
+    const p = pncp()
+    const fonte = fonteDe(p)
+    const filtro = { ufs: null, modalidades: [6] }
+    const e1 = await fonte(agora, filtro, null)
+    const depois = new Date(agora.getTime() + 8 * 24 * 3600_000)
+    const e2 = await fonte(depois, filtro, e1.estado)
+    expect(e2.retomou).toBe(false)
+    expect(numeros(e2)).toEqual([1, 2])
+  })
+
+  it('consulta nova (perfil passou a pedir outra UF) começa na página 1 sem mexer nas que já andaram', async () => {
+    const p = pncp()
+    const fonte = fonteDe(p)
+    const e1 = await fonte(agora, { ufs: ['DF'], modalidades: [6] }, null)
+    p.pedidas.length = 0
+    const e2 = await fonte(agora, { ufs: ['DF', 'GO'], modalidades: [6] }, e1.estado)
+    expect(p.pedidas.map((x) => x.pagina)).toEqual([3, 4, 1, 2]) // DF continua na 3; GO começa na 1
+    expect(Object.keys(e2.estado!.consultas).sort()).toEqual(['6:DF', '6:GO'])
+  })
+})
+
 /** Repositório em memória que também conta o que foi lido e escrito (a cota do Firestore é por documento). */
 function repoMemoria(empresas: Array<{ id: string; perfil: PerfilDados }> = EMPRESAS.map((e) => ({ id: e.id, perfil: e.perfil }))) {
   const editais = new Map<string, Edital>()
   const scores = new Map<string, RegistroScore>()
   const chamadas = { editaisGravados: [] as string[], scoresGravados: [] as string[], scoresRemovidos: [] as string[], lidos: { editais: [] as string[], scores: [] as string[] } }
+  const estadoGuardado = { atual: null as EstadoIngestao | null, gravacoes: 0 }
   const repo: IngestaoRepo = {
     empresas: async () => empresas,
+    lerEstado: async () => estadoGuardado.atual,
+    gravarEstado: async (e) => {
+      estadoGuardado.atual = structuredClone(e)
+      estadoGuardado.gravacoes++
+    },
     editaisExistentes: async (ids) => {
       chamadas.lidos.editais.push(...ids)
       return new Map(ids.flatMap((id) => (editais.has(id) ? [[id, editais.get(id)!] as const] : [])))
@@ -271,7 +408,7 @@ function repoMemoria(empresas: Array<{ id: string; perfil: PerfilDados }> = EMPR
         scores.delete(`${p.empresaId}_${p.editalId}`)
       }),
   }
-  return { repo, editais, scores, chamadas }
+  return { repo, editais, scores, chamadas, estadoGuardado }
 }
 
 const ID = (n: number) => `00394460000141-1-${String(n).padStart(6, '0')}-2026`
@@ -288,6 +425,7 @@ describe('serviço de ingestão', () => {
       descartadosPeloTeto: 0,
       falhasPncp: [],
       busca: { ufs: ['DF', 'GO', 'RS'], modalidades: [6] },
+      ondeParou: null, // a fonte da demo não pagina
       empresas: 2,
       editaisLidos: 7,
       editaisGravados: 7,
@@ -296,7 +434,7 @@ describe('serviço de ingestão', () => {
       scoresGravados: 6,
       scoresSemMudanca: 0,
       scoresRemovidos: 0, // nenhum descartado existia antes: nada para apagar
-      leituras: 2 + 7 + 14,
+      leituras: 2 + 1 + 7 + 14,
       escritas: 7 + 6,
     })
     expect(editais.size).toBe(7)
@@ -389,7 +527,7 @@ describe('serviço de ingestão', () => {
       ])
       const fonte = vi.fn(vazia)
       const r = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
-      expect(fonte).toHaveBeenCalledWith(agora, { ufs: ['DF', 'GO', 'RS'], modalidades: [4, 5, 6] })
+      expect(fonte).toHaveBeenCalledWith(agora, { ufs: ['DF', 'GO', 'RS'], modalidades: [4, 5, 6] }, null)
       expect(r.busca).toEqual({ ufs: ['DF', 'GO', 'RS'], modalidades: [4, 5, 6] })
     })
 
@@ -400,7 +538,7 @@ describe('serviço de ingestão', () => {
       ])
       const fonte = vi.fn(vazia)
       await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
-      expect(fonte).toHaveBeenCalledWith(agora, { ufs: null, modalidades: [4, 5, 6, 8] })
+      expect(fonte).toHaveBeenCalledWith(agora, { ufs: null, modalidades: [4, 5, 6, 8] }, null)
     })
 
     it('sem nenhuma empresa com perfil válido não consulta o PNCP nem grava nada', async () => {
@@ -435,7 +573,7 @@ describe('serviço de ingestão', () => {
       const { repo } = repoMemoria([{ id: 'a', perfil: perfilDF }])
       const fonte = vi.fn(vazia)
       const r = await executarIngestao({ fonte, repo, agora: () => agora })
-      expect(fonte).toHaveBeenCalledWith(agora, undefined)
+      expect(fonte).toHaveBeenCalledWith(agora, undefined, null)
       expect(r.busca).toBeNull()
     })
 
@@ -534,12 +672,104 @@ describe('serviço de ingestão', () => {
   })
 })
 
+describe('serviço de ingestão: onde parou (card #84)', () => {
+  const contratacao = (n: number) => ({
+    numeroControlePNCP: `00394460000141-1-${String(n).padStart(6, '0')}/2026`,
+    numeroCompra: String(n),
+    anoCompra: 2026,
+    modalidadeId: 6,
+    objetoCompra: 'Aquisição de notebooks',
+    informacaoComplementar: '',
+    valorTotalEstimado: 100000,
+    dataPublicacaoPncp: '2026-11-02T09:00:00',
+    dataEncerramentoProposta: '2026-11-20T15:00:00',
+    orgaoEntidade: { razaoSocial: 'Órgão' },
+    unidadeOrgao: { nomeUnidade: 'Órgão', municipioNome: 'Brasília', ufSigla: 'DF' },
+  })
+  const resp = (corpo: unknown) => new Response(JSON.stringify(corpo), { status: 200, headers: { 'content-type': 'application/json' } })
+
+  it('três execuções seguidas leem o PNCP inteiro, gravam cada edital uma vez e o estado fica guardado', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const pagina = Number(new URL(String(url)).searchParams.get('pagina'))
+      return pagina > 5 ? new Response(null, { status: 204 }) : resp({ data: [contratacao(pagina)], totalPaginas: 5, paginasRestantes: 5 - pagina })
+    })
+    const fonte = criarFontePncp({ modalidades: [6], maxPaginas: 2, tentativas: 1, fetchImpl: fetchImpl as unknown as typeof fetch, esperar: async () => {} })
+    const { repo, editais, chamadas, estadoGuardado } = repoMemoria()
+
+    const r1 = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
+    expect(r1.ondeParou).toEqual({ retomou: false, consultas: [{ consulta: 'modalidade 6 (DF)', ultimaPagina: 2, totalPaginas: 5, situacao: 'em_andamento' }, ...r1.ondeParou!.consultas.slice(1)] })
+    const r2 = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
+    expect(r2.ondeParou!.retomou).toBe(true)
+    const r3 = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
+    expect(r3.ondeParou!.consultas.every((c) => c.situacao === 'concluida')).toBe(true)
+
+    expect(editais.size).toBe(5)
+    expect(new Set(chamadas.editaisGravados).size).toBe(chamadas.editaisGravados.length) // nenhum edital gravado duas vezes
+    expect(estadoGuardado.gravacoes).toBe(3) // 1 escrita por execução
+  })
+
+  it('custo do estado: +1 leitura e +1 escrita por execução, sempre no mesmo documento', async () => {
+    const { repo } = repoMemoria()
+    const fonte = async () => ({
+      contratacoes: [],
+      falhas: [],
+      estado: { dataFinal: '20261203', iniciadoEm: '2026-11-03', atualizadoEm: '2026-11-03', consultas: {} },
+    })
+    const r = await executarIngestao({ fonte, repo, agora: () => agora })
+    expect(r).toMatchObject({ leituras: 2 + 1, escritas: 1 })
+  })
+
+  it('a fonte recebe o estado guardado pela execução anterior', async () => {
+    const { repo, estadoGuardado } = repoMemoria()
+    estadoGuardado.atual = { dataFinal: '20261203', iniciadoEm: '2026-11-03', atualizadoEm: '2026-11-03', consultas: { '6:DF': { proximaPagina: 3, totalPaginas: 5, concluida: false } } }
+    const fonte = vi.fn(async () => ({ contratacoes: [], falhas: [] }))
+    await executarIngestao({ fonte, repo, agora: () => agora })
+    expect(fonte.mock.calls[0]![2]).toEqual(estadoGuardado.atual)
+  })
+
+  it('sem nenhuma empresa com perfil válido nada é buscado nem lido do estado', async () => {
+    const { repo } = repoMemoria([])
+    const lerEstado = vi.spyOn(repo, 'lerEstado')
+    const fonte = vi.fn(async () => ({ contratacoes: [], falhas: [] }))
+    const r = await executarIngestao({ fonte, repo, agora: () => agora, buscaPorPerfil: true })
+    expect(fonte).not.toHaveBeenCalled()
+    expect(lerEstado).not.toHaveBeenCalled()
+    expect(r.ondeParou).toBeNull()
+  })
+
+  it('se a gravação falha, o estado não avança (a próxima execução lê as mesmas páginas)', async () => {
+    const { repo, estadoGuardado } = repoMemoria()
+    repo.gravarEditais = async () => {
+      throw new Error('firestore fora do ar')
+    }
+    const fonte = async () => ({
+      contratacoes: [contratacao(1)],
+      falhas: [],
+      estado: { dataFinal: '20261203', iniciadoEm: '2026-11-03', atualizadoEm: '2026-11-03', consultas: { '6:DF': { proximaPagina: 2, totalPaginas: 5, concluida: false } } },
+    })
+    await expect(executarIngestao({ fonte, repo, agora: () => agora })).rejects.toThrow('firestore fora do ar')
+    expect(estadoGuardado.gravacoes).toBe(0)
+  })
+})
+
+describe('estado guardado: leitura segura', () => {
+  const bom = { dataFinal: '20261203', iniciadoEm: '2026-11-03', atualizadoEm: '2026-11-03', consultas: { '6:BR': { proximaPagina: 3, totalPaginas: 5, concluida: false } } }
+  it('aceita um estado bem formado', () => {
+    expect(lerEstadoSeguro(bom)).toEqual(bom)
+  })
+  it('estado quebrado vira nulo (o ciclo recomeça) em vez de derrubar a ingestão', () => {
+    for (const ruim of [null, 'x', {}, { ...bom, dataFinal: '2026-12-03' }, { ...bom, consultas: { '6:BR': { proximaPagina: 0, totalPaginas: 5, concluida: false } } }, { ...bom, consultas: { '6:BR': { proximaPagina: 3, concluida: 'sim' } } }]) {
+      expect(lerEstadoSeguro(ruim)).toBeNull()
+    }
+  })
+})
+
 describe('POST /jobs/ingestao-pncp (token do job)', () => {
   const TOKEN = 'token-do-job-com-bastante-entropia-0123456789'
   const usuarios: Record<string, Usuario> = { decisorA: { uid: 'u-dec-a', empresaId: 'emp-a', role: 'decisor' } }
   const resultado: ResultadoIngestao = {
-    recebidas: 1, ignoradas: { invalida: 0, modalidade: 0, sem_prazo: 0, sem_uf: 0, encerrada: 0 }, foraDaJanela: 0, descartadosPeloTeto: 0, falhasPncp: [], busca: { ufs: null, modalidades: [6] }, empresas: 1,
-    editaisLidos: 1, editaisGravados: 1, editaisSemMudanca: 0, scoresLidos: 1, scoresGravados: 1, scoresSemMudanca: 0, scoresRemovidos: 0, leituras: 3, escritas: 2,
+    recebidas: 1, ignoradas: { invalida: 0, modalidade: 0, sem_prazo: 0, sem_uf: 0, encerrada: 0 }, foraDaJanela: 0, descartadosPeloTeto: 0, falhasPncp: [], busca: { ufs: null, modalidades: [6] }, ondeParou: null, empresas: 1,
+    editaisLidos: 1, editaisGravados: 1, editaisSemMudanca: 0, scoresLidos: 1, scoresGravados: 1, scoresSemMudanca: 0, scoresRemovidos: 0, leituras: 4, escritas: 2,
   }
 
   function criar(opcoes: { tokenJob?: string | null; ingestao?: () => Promise<ResultadoIngestao>; linhas?: string[] } = {}) {
