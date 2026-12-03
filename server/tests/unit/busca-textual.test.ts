@@ -5,6 +5,7 @@ import { ConsultaFeed } from '../../src/feed/consulta.js'
 import { montarFeed } from '../../src/feed/servico.js'
 import { PerfilEntrada } from '../../src/perfil/schema.js'
 import { calcularScore } from '../../src/score/score.js'
+import { feedRepoMemoria } from './memoria.js'
 
 /**
  * Revisão do QA (Kauan) sobre a busca textual: stopwords, falsos positivos por prefixo e plural.
@@ -96,7 +97,7 @@ describe('falsos positivos por prefixo', () => {
 describe('filtro q do feed', () => {
   const editais = [edital('esc', 'Compra de material de escritório'), edital('nb', 'Aquisição de notebooks'), edital('ag', 'Aguardar entrega do lote')]
   const scores: RegistroScore[] = editais.map((e) => ({ empresaId: 'emp-a', editalId: e.id, nota: 80, faixa: 'alta' }))
-  const repo = { editais: async () => editais, scores: async () => scores }
+  const { repo } = feedRepoMemoria(editais, scores)
   const ids = async (q: string) => (await montarFeed(repo, 'emp-a', ConsultaFeed.parse({ q }), agora)).itens.map((i) => i.id).sort()
 
   it('"material de escritório" acha só o edital certo (o "de" não ajuda ninguém)', async () => {

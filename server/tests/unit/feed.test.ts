@@ -3,10 +3,9 @@ import { buildApp } from '../../src/app.js'
 import type { Usuario } from '../../src/auth.js'
 import type { Edital, RegistroScore } from '../../src/dominio/edital.js'
 import { somarDias } from '../../src/dominio/tempo.js'
-import type { FeedRepo } from '../../src/feed/repositorio.js'
 import { editaisGolden, scoresGolden } from '../../src/seed/golden.js'
 import { auth } from './ajudantes.js'
-import { armazenamentoMemoria, certidaoRepoMemoria } from './memoria.js'
+import { armazenamentoMemoria, certidaoRepoMemoria, feedRepoMemoria } from './memoria.js'
 
 const agora = new Date('2026-10-15T13:00:00Z')
 const usuarios: Record<string, Usuario> = {
@@ -16,7 +15,7 @@ const usuarios: Record<string, Usuario> = {
 }
 
 function criar(editais: Edital[], scores: RegistroScore[]) {
-  const feed: FeedRepo = { editais: async () => editais, scores: async (id) => scores.filter((s) => s.empresaId === id) }
+  const { repo: feed } = feedRepoMemoria(editais, scores)
   return buildApp({
     logger: false,
     agora: () => agora,
@@ -261,7 +260,7 @@ describe('Card #82, parte 1: feed sem editais encerrados', () => {
       buildApp({
         logger: false,
         agora: () => hora(agoraIso),
-        feed: { editais: async () => editais, scores: async () => editais.map((e) => nota(e.id)) },
+        feed: feedRepoMemoria(editais, editais.map((e) => nota(e.id))).repo,
         certidoes: certidaoRepoMemoria([]),
         arquivos: armazenamentoMemoria().armazenamento,
         perfis: { ler: async () => null, salvar: async () => {}, criar: async () => 'x' },
@@ -270,5 +269,101 @@ describe('Card #82, parte 1: feed sem editais encerrados', () => {
       })
     expect((await get(montar('2026-10-15T14:00:00-03:00'), '/feed')).json().total).toBe(1)
     expect((await get(montar('2026-10-15T16:00:00-03:00'), '/feed')).json().total).toBe(0)
+  })
+})
+
+describe('Card #82, parte 2: o feed lê só o que precisa', () => {
+  const base = editaisGolden(agora)[0]!
+  const aberto = (id: string): Edital => ({ ...base, id, dataLimite: '2026-12-31T15:00:00-03:00' })
+  /** `n` editais abertos; o score do edital `i` tem nota `100 - i/10` (ordem previsível, sem empate no topo). */
+  const base_de = (n: number, empresa = 'emp-a') => {
+    const editais = Array.from({ length: n }, (_, i) => aberto(`e${String(i).padStart(4, '0')}`))
+    const scores: RegistroScore[] = editais.map((e, i) => ({ empresaId: empresa, editalId: e.id, nota: Math.round((100 - i / 20) * 100) / 100, faixa: 'alta' }))
+    return { editais, scores }
+  }
+  const montar = (editais: Edital[], scores: RegistroScore[]) => {
+    const { repo, lidos } = feedRepoMemoria(editais, scores)
+    const app = buildApp({
+      logger: false,
+      agora: () => agora,
+      feed: repo,
+      certidoes: certidaoRepoMemoria([]),
+      arquivos: armazenamentoMemoria().armazenamento,
+      perfis: { ler: async () => null, salvar: async () => {}, criar: async () => 'x' },
+      definirClaims: async () => {},
+      verificarToken: async () => usuarios.analistaA!,
+    })
+    return { app, lidos }
+  }
+
+  it('com 1.000 scores lê só os 200 melhores e os 200 editais deles (nunca a coleção)', async () => {
+    const { editais, scores } = base_de(1000)
+    const { app, lidos } = montar(editais, scores)
+    const r = (await get(app, '/feed?pageSize=100')).json()
+    expect(lidos.pedidos.limite).toEqual([200])
+    expect(lidos.scores).toBe(200)
+    expect(lidos.editais).toBe(200)
+    expect(r.total).toBe(200)
+    expect(r.itens[0].id).toBe('e0000') // a maior nota
+  })
+
+  it('o custo não cresce com a base: 100 ou 5.000 scores leem o mesmo (no máximo 200 + 200 documentos)', async () => {
+    const custos: number[] = []
+    for (const n of [100, 5000]) {
+      const { editais, scores } = base_de(n)
+      const { app, lidos } = montar(editais, scores)
+      await get(app, '/feed')
+      custos.push(lidos.scores + lidos.editais)
+    }
+    expect(custos[0]).toBe(200) // 100 + 100
+    expect(custos[1]).toBe(400) // 200 + 200
+    expect(custos[1]).toBeLessThanOrEqual(2 * 200)
+  })
+
+  it('só lê os editais dos scores da empresa: score e edital de outra empresa ficam de fora', async () => {
+    const a = base_de(3, 'emp-a')
+    const b = base_de(3, 'emp-b')
+    const outros = b.editais.map((e) => ({ ...e, id: `b-${e.id}` }))
+    const scoresB = b.scores.map((s) => ({ ...s, editalId: `b-${s.editalId}` }))
+    const { app, lidos } = montar([...a.editais, ...outros], [...a.scores, ...scoresB])
+    const r = (await get(app, '/feed')).json()
+    expect(lidos.pedidos.ids[0]!.sort()).toEqual(a.editais.map((e) => e.id).sort())
+    expect(r.itens.map((i: { id: string }) => i.id).sort()).toEqual(a.editais.map((e) => e.id).sort())
+  })
+
+  it('empresa sem score: nenhum edital é lido (só a contagem), e motivoVazio é todos_descartados', async () => {
+    const { editais } = base_de(10)
+    const { app, lidos } = montar(editais, [])
+    const r = (await get(app, '/feed')).json()
+    expect(lidos.editais).toBe(0)
+    expect(lidos.pedidos.ids).toEqual([])
+    expect(r).toMatchObject({ itens: [], total: 0, totalIngeridos: 10, motivoVazio: 'todos_descartados' })
+  })
+
+  it('totalIngeridos vem da contagem de editais abertos, inclusive os que a empresa não tem no topo', async () => {
+    const { editais, scores } = base_de(300)
+    const { app } = montar(editais, scores)
+    const r = (await get(app, '/feed')).json()
+    expect(r.totalIngeridos).toBe(300)
+    expect(r.total).toBe(200)
+  })
+
+  it('score de edital já encerrado ocupa uma vaga do topo mas não aparece nem conta', async () => {
+    const { editais, scores } = base_de(5)
+    editais[0] = { ...editais[0]!, dataLimite: '2026-10-01T15:00:00-03:00' }
+    const { app } = montar(editais, scores)
+    const r = (await get(app, '/feed')).json()
+    expect(r.itens.map((i: { id: string }) => i.id)).not.toContain('e0000')
+    expect(r).toMatchObject({ total: 4, totalIngeridos: 4 })
+  })
+
+  it('a paginação e os filtros continuam valendo dentro dos 200 melhores', async () => {
+    const { editais, scores } = base_de(250)
+    const { app } = montar(editais, scores)
+    const p3 = (await get(app, '/feed?page=3&pageSize=100')).json()
+    expect(p3.itens).toHaveLength(0)
+    const p2 = (await get(app, '/feed?page=2&pageSize=100')).json()
+    expect(p2.itens).toHaveLength(100)
+    expect(p2.total).toBe(200)
   })
 })
