@@ -25,7 +25,7 @@ Nenhuma dessas contas é o JSON do Admin SDK usado pela API. Um índice novo pod
 
 O `render.yaml` na raiz descreve a API que já está no ar, com o nome do painel (`LicitaRadar`): imagem `server/Dockerfile.render`, contexto `server/`, plano free, health check `/healthz`, branch `main`. Ele não cria outro serviço. Aplicar este arquivo como blueprint novo abriria uma segunda API.
 
-O Auto-Deploy do painel fica em **Off**. O arquivo repete isso com `autoDeployTrigger: off`. Quem publica a API é o workflow `Deploy`, pelo secret `RENDER_DEPLOY_HOOK_URL`, e só quando o CI da `main` termina verde. O hook manda o SHA desse commit. O `Smoke test` roda depois e confere o `/healthz`; ele não segura a publicação.
+O Auto-Deploy do painel fica em **Off** antes do merge. O `autoDeployTrigger: off` do arquivo não altera o painel sozinho. Quem publica a API é o workflow `Deploy`, pelo secret `RENDER_DEPLOY_HOOK_URL`, e só quando o CI da `main` termina verde. O secret é a URL inteira copiada do painel, já com `?key=`. O workflow acrescenta o SHA com `&ref=`. O `Smoke test` roda depois e confere o `/healthz`; ele não segura a publicação.
 
 A porta da API são os sete jobs do workflow `CI`:
 

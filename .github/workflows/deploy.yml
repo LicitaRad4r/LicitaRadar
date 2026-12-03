@@ -35,7 +35,8 @@ jobs:
             echo "Falta o secret RENDER_DEPLOY_HOOK_URL."
             exit 1
           fi
-          codigo=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST "${RENDER_DEPLOY_HOOK_URL}?ref=${COMMIT}")
+          # A URL do painel já traz ?key=. O SHA entra com & para a chave continuar válida.
+          codigo=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST "${RENDER_DEPLOY_HOOK_URL}&ref=${COMMIT}")
           case "$codigo" in
             2*) echo "Deploy da API disparado para $COMMIT." ;;
             *) echo "O deploy hook do Render respondeu HTTP ${codigo}." ; exit 1 ;;
