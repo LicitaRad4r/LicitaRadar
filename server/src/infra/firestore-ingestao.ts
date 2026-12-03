@@ -2,6 +2,7 @@ import { getFirestore, type DocumentReference, type WriteBatch } from 'firebase-
 import type { Edital, RegistroScore } from '../dominio/edital.js'
 import type { PerfilDados } from '../perfil/schema.js'
 import { chaveDoScore, type EmpresaComPerfil, type IngestaoRepo } from '../ingestao/servico.js'
+import { lerEstadoSeguro } from '../ingestao/estado.js'
 import type { RecalculoRepo } from '../perfil/recalculo.js'
 import { iniciarFirebase } from './firebase.js'
 
@@ -57,6 +58,13 @@ export function ingestaoRepoFirestore(): IngestaoRepo {
     async scoresExistentes(pares) {
       const docs = await lerPorId('scores', pares.map((p) => chaveDoScore(p.empresaId, p.editalId)))
       return new Map(docs.map((d) => [d.id, d.data() as RegistroScore]))
+    },
+    async lerEstado() {
+      const doc = await ref(db, 'ingestao', 'estado').get()
+      return doc.exists ? lerEstadoSeguro(doc.data()) : null
+    },
+    async gravarEstado(estado) {
+      await ref(db, 'ingestao', 'estado').set(estado)
     },
     async gravarEditais(editais) {
       await emLotesDb(db, editais, ({ id, ...resto }: Edital) => (lote) => lote.set(ref(db, 'editais', id), resto))
