@@ -9,7 +9,7 @@ O que está publicado tem que coincidir com os arquivos deste repositório. Muda
 | `.firebaserc` | Projeto `licitaradar-13047` |
 | `firebase.json` | Hosting (`client/dist`, rewrite da SPA), emuladores, e o caminho das regras e dos índices |
 | `firestore.rules` | Deny-all: o navegador não lê nem escreve no Firestore |
-| `firestore.indexes.json` | Três índices de `acompanhamentos` usados pelo kanban |
+| `firestore.indexes.json` | Três índices de `acompanhamentos` (kanban) e um de `scores` (feed: empresa, nota decrescente, id do edital) |
 
 O canal de preview não cabe no `firebase.json`. Cada pull request, depois do CI verde, cria um canal com `hosting:channel:deploy` e validade de 7 dias (`.github/workflows/hosting-preview.yml`). O link fica no comentário do PR. O site `https://licitaradar-13047.web.app` só muda no merge da `main`.
 

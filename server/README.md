@@ -143,6 +143,15 @@ No GitHub a conta é o secret `FIREBASE_SERVICE_ACCOUNT_BACKUP`, só de leitura:
 
 `npm run importar -- arquivo.json` regrava esse JSON. Sem `FIRESTORE_EMULATOR_HOST` e `FIREBASE_AUTH_EMULATOR_HOST` o comando para e não abre o projeto real. No GitHub, o workflow `Exportar Firestore` cifra o arquivo com `openssl` e a senha do secret `EXPORT_SENHA`, e guarda o `.enc` por 30 dias. O repositório é público: quem está logado no GitHub consegue baixar esse artefato. A senha precisa ser longa e aleatória (`openssl rand -base64 32`) e ficar guardada fora do GitHub, com pelo menos duas pessoas do time. Ela não entra no repositório.
 
+## Feed: o que ele lê (card #82)
+`GET /v1/feed` não varre mais a coleção de editais. Por pedido, o custo tem teto e não depende do tamanho da base:
+1. Os **200 scores de maior nota** da empresa (`LIMITE_SCORES_DO_FEED`), em uma consulta ordenada por `nota` e `editalId` (índice composto `scores`: `empresaId`, `nota` decrescente, `editalId`, em `firestore.indexes.json`; o workflow de publicação do Firestore o cria).
+2. Só os editais desses scores, com `getAll` (até 200 leituras).
+3. `totalIngeridos` por **contagem agregada** (`count()`) dos editais com prazo aberto: não lê os documentos.
+
+Leituras por pedido: no máximo 200 + 200 documentos, mais a contagem (cobrada como uma leitura a cada mil entradas contadas, no mínimo uma). Antes eram todos os editais mais todos os scores da empresa.
+Consequências a saber: filtros e paginação valem **dentro desses 200** (`total` conta até 200); score de edital já encerrado ocupa uma vaga do topo até a limpeza da ingestão removê-lo. Medição e conta em `docs/operacao/feed-leituras.md`.
+
 ## Acompanhamentos (Kanban, US20)
 Código em `src/acompanhamento` (regras, rotas, repositório) e `src/infra/firestore-acompanhamentos.ts`. Valem para `decisor` e `analista`; a empresa vem só do token.
 

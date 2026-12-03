@@ -54,7 +54,7 @@ export interface paths {
         };
         /**
          * Feed de editais ranqueados por aderência
-         * @description Devolve só editais não descartados pelo perfil, com o score já calculado (a API apenas lê; nenhuma chamada ao PNCP). Ordem fixa: `score` decrescente; empate por prazo mais próximo, depois publicação mais recente, depois `id`. Os filtros só restringem a lista: não recalculam o score e não trazem de volta editais descartados. Filtragem e paginação no servidor. Parâmetro inválido (texto onde se espera número, valor negativo, mínimo maior que o máximo, data inválida) responde `400` com o campo. Meta de desempenho: p95 de leitura de até 800 ms (CT-FILT-009).
+         * @description Devolve só editais não descartados pelo perfil, com o score já calculado (a API apenas lê; nenhuma chamada ao PNCP). Ordem fixa: `score` decrescente; empate por prazo mais próximo, depois publicação mais recente, depois `id`. Os filtros só restringem a lista: não recalculam o score e não trazem de volta editais descartados. Filtragem e paginação no servidor, sobre os 200 scores de maior nota da empresa (o feed lê só esses, e não a base inteira): `total` conta até 200. Parâmetro inválido (texto onde se espera número, valor negativo, mínimo maior que o máximo, data inválida) responde `400` com o campo. Meta de desempenho: p95 de leitura de até 800 ms (CT-FILT-009).
          */
         get: operations["listarFeed"];
         put?: never;
@@ -278,9 +278,9 @@ export interface components {
             pageSize: number;
             /** @description Itens que combinam com os filtros. */
             total: number;
-            /** @description Total de editais ingeridos, sem perfil nem filtros. */
+            /** @description Total de editais ingeridos com o prazo ainda aberto (horário de Brasília), sem perfil nem filtros. */
             totalIngeridos: number;
-            /** @description Só vem preenchido quando a lista está vazia: `sem_editais` (nada ingerido), `todos_descartados` (o perfil descartou tudo) ou `filtros` (os filtros eliminaram tudo). */
+            /** @description Só vem preenchido quando a lista está vazia: `sem_editais` (nenhum edital com prazo aberto), `todos_descartados` (o perfil descartou tudo) ou `filtros` (os filtros eliminaram tudo). */
             motivoVazio: ("sem_editais" | "todos_descartados" | "filtros") | null;
         };
         EditalDetalhe: components["schemas"]["FeedItem"] & {
