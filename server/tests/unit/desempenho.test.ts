@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { buildApp } from '../../src/app.js'
 import type { Usuario } from '../../src/auth.js'
-import type { FeedRepo } from '../../src/feed/repositorio.js'
 import { editaisGolden, scoresGolden } from '../../src/seed/golden.js'
 import { auth } from './ajudantes.js'
-import { armazenamentoMemoria, certidaoRepoMemoria } from './memoria.js'
+import { armazenamentoMemoria, certidaoRepoMemoria, feedRepoMemoria } from './memoria.js'
 
 const agora = new Date('2026-10-15T13:00:00Z')
 const usuario: Usuario = { uid: 'ua', empresaId: 'emp-a', role: 'analista' }
@@ -12,7 +11,7 @@ const golden = editaisGolden(agora)
 const scores = scoresGolden(agora, golden)
 
 function appGolden() {
-  const feed: FeedRepo = { editais: async () => golden, scores: async (id) => scores.filter((s) => s.empresaId === id) }
+  const { repo: feed } = feedRepoMemoria(golden, scores)
   return buildApp({
     logger: false,
     agora: () => agora,

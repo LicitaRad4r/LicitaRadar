@@ -61,14 +61,21 @@ function comparar(a: ItemFeed, b: ItemFeed): number {
   )
 }
 
+/** Quantos scores (os de maior nota) o feed lê por pedido. Os filtros e a paginação valem dentro deles. */
+export const LIMITE_SCORES_DO_FEED = 200
+
 /**
  * Só lê scores já calculados e filtra: filtros nunca recalculam nota nem recuperam descartados.
+ * Custo por pedido, não importa o tamanho da base: no máximo `LIMITE_SCORES_DO_FEED` scores da empresa, os editais
+ * desses scores (`getAll`) e uma contagem agregada dos editais abertos (`totalIngeridos`).
  * Edital com prazo já encerrado (horário de Brasília) nunca aparece, nem entra em `totalIngeridos`: o score só é
  * recalculado na ingestão, e o score antigo de um edital que o PNCP já não devolve continua gravado.
  */
 export async function montarFeed(repo: FeedRepo, empresaId: string, c: Consulta, agora: Date = new Date()): Promise<RespostaFeed> {
-  const [todosEditais, scores] = await Promise.all([repo.editais(), repo.scores(empresaId)])
-  const editais = todosEditais.filter((e) => !prazoEncerrado(e.dataLimite, agora))
+  const [scores, totalIngeridos] = await Promise.all([repo.melhoresScores(empresaId, LIMITE_SCORES_DO_FEED), repo.contarEditaisAbertos(agora)])
+  const ids = [...new Set(scores.filter((s) => s.empresaId === empresaId).map((s) => s.editalId))]
+  const lidos = ids.length > 0 ? await repo.editaisPorId(ids) : []
+  const editais = lidos.filter((e) => !prazoEncerrado(e.dataLimite, agora))
   const porId = new Map(editais.map((e) => [e.id, e]))
 
   const todos: ItemFeed[] = []
@@ -96,7 +103,7 @@ export async function montarFeed(repo: FeedRepo, empresaId: string, c: Consulta,
 
   let motivoVazio: MotivoVazio | null = null
   if (itens.length === 0) {
-    motivoVazio = editais.length === 0 ? 'sem_editais' : todos.length === 0 ? 'todos_descartados' : 'filtros'
+    motivoVazio = totalIngeridos === 0 ? 'sem_editais' : todos.length === 0 ? 'todos_descartados' : 'filtros'
   }
-  return { itens, page: c.page, pageSize: c.pageSize, total: filtrados.length, totalIngeridos: editais.length, motivoVazio }
+  return { itens, page: c.page, pageSize: c.pageSize, total: filtrados.length, totalIngeridos, motivoVazio }
 }

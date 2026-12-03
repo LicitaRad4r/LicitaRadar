@@ -101,8 +101,10 @@ describe('PUT /v1/perfil recalcula os scores (US08)', () => {
       logger: false,
       agora: () => agoraTeste,
       feed: {
-        editais: async () => editaisTeste,
-        scores: async (id) => [...scores.values()].filter((s) => s.empresaId === id),
+        // O feed lê os melhores scores da empresa e só os editais deles (mesmo contrato do Firestore).
+        melhoresScores: async (id, limite) => [...scores.values()].filter((s) => s.empresaId === id).sort((a, b) => b.nota - a.nota).slice(0, limite),
+        editaisPorId: async (ids) => editaisTeste.filter((e) => ids.includes(e.id)),
+        contarEditaisAbertos: async (agora) => editaisTeste.filter((e) => new Date(e.dataLimite).getTime() >= agora.getTime()).length,
       },
       perfis: { ler: async () => null, salvar: async () => {}, criar: async () => 'emp-novo' },
       recalculo,

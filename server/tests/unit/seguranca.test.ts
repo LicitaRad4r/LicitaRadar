@@ -5,7 +5,7 @@ import type { Usuario } from '../../src/auth.js'
 import { acompanhamentoRepoMemoria, editaisEmMemoria } from '../../src/acompanhamento/memoria.js'
 import { certidoesGolden } from '../../src/seed/golden.js'
 import { auth } from './ajudantes.js'
-import { armazenamentoMemoria, certidaoRepoMemoria } from './memoria.js'
+import { armazenamentoMemoria, certidaoRepoMemoria, feedRepoMemoria } from './memoria.js'
 
 /**
  * Jornada 4: segurança em um único ponto (hook de autenticação) e testada nas rotas REAIS.
@@ -35,7 +35,7 @@ function criar(linhas?: string[]) {
     logger: false,
     logStream,
     agora: () => agora,
-    feed: { editais: async () => [], scores: async () => [] },
+    feed: feedRepoMemoria([], []).repo,
     perfis: { ler: async () => null, salvar: async () => {}, criar: async () => 'x' },
     definirClaims: async () => {},
     certidoes: repo.repo,
