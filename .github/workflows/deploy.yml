@@ -1,5 +1,6 @@
-# Depois do CI verde na main: publica o front, as regras e os índices do Firestore.
-# O nome deste workflow é "Deploy": o smoke test já espera exatamente isso.
+# Depois do CI verde na main: publica o front, as regras e os índices do Firestore,
+# e dispara a API no Render pelo deploy hook. O nome deste workflow é "Deploy":
+# o smoke test já espera exatamente isso. O hook não espera o smoke.
 # Este arquivo precisa estar na main para o workflow_run disparar.
 # Hosting e Firestore usam contas diferentes. Nenhuma das duas é a do Admin SDK do Render.
 
@@ -19,6 +20,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  api:
+    name: API no Render
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disparar o deploy da API
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "Falta o secret RENDER_DEPLOY_HOOK_URL."
+            exit 1
+          fi
+          # A URL do painel já traz ?key=. O SHA entra com & para a chave continuar válida.
+          codigo=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST "${RENDER_DEPLOY_HOOK_URL}&ref=${COMMIT}")
+          case "$codigo" in
+            2*) echo "Deploy da API disparado para $COMMIT." ;;
+            *) echo "O deploy hook do Render respondeu HTTP ${codigo}." ; exit 1 ;;
+          esac
+
   hosting:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
