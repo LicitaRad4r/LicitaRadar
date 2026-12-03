@@ -23,7 +23,21 @@ Nenhuma dessas contas é o JSON do Admin SDK usado pela API. Um índice novo pod
 
 ## Render
 
-O `render.yaml` na raiz descreve a API que já está no ar: imagem `server/Dockerfile.render`, contexto `server/`, plano free, health check `/healthz`, branch `main`. Ele não cria outro serviço. Aplicar este arquivo como blueprint novo abriria uma segunda API.
+O `render.yaml` na raiz descreve a API que já está no ar, com o nome do painel (`LicitaRadar`): imagem `server/Dockerfile.render`, contexto `server/`, plano free, health check `/healthz`, branch `main`. Ele não cria outro serviço. Aplicar este arquivo como blueprint novo abriria uma segunda API.
+
+O Auto-Deploy do painel fica em **Off** antes do merge. O `autoDeployTrigger: off` do arquivo não altera o painel sozinho. Quem publica a API é o workflow `Deploy`, pelo secret `RENDER_DEPLOY_HOOK_URL`, e só quando o CI da `main` termina verde. O secret é a URL inteira copiada do painel, já com `?key=`. O workflow acrescenta o SHA com `&ref=`. O `Smoke test` roda depois e confere o `/healthz`; ele não segura a publicação.
+
+A porta da API são os sete jobs do workflow `CI`:
+
+- `gitleaks`
+- `client (lint + build + test)`
+- `playwright (mock)`
+- `firestore rules (test:int)`
+- `server (lint + build)`
+- `docker compose config`
+- `imagem (trivy)`
+
+`Deploy`, `Hosting preview`, `Smoke test` e `Ingestão PNCP` não entram nessa porta. Com um dos sete checks vermelho, o hook não é chamado e a API permanece na versão anterior. No **Events** do serviço, a publicação nova aparece como deploy do hook.
 
 A imagem usa Node 22, a mesma versão dos jobs do server no CI, e o processo roda como o usuário `node`. O job `imagem (trivy)` constrói essa imagem e falha em vulnerabilidade `CRITICAL` ou `HIGH`. Os jobs do client e do server rodam `npm audit --omit=dev --audit-level=high`. O que a imagem base ainda carrega sem correção que a gente possa aplicar está em [`docs/Testes/excecoes-seguranca.md`](Testes/excecoes-seguranca.md) e no `.trivyignore`, com prazo para rever.
 
@@ -39,7 +53,7 @@ Variáveis no serviço:
 
 `FIRESTORE_EMULATOR_HOST` e `FIREBASE_AUTH_EMULATOR_HOST` não existem neste serviço. Com elas definidas, a API fala com um emulador que não está lá e o `/readyz` responde 503.
 
-O health check da plataforma é `/healthz`. O `/readyz` serve para o smoke test e para monitorar o Firestore; não use `/readyz` como health check do Render.
+O health check da plataforma é `/healthz`. No Render o corpo inclui `commit`, o SHA que a plataforma coloca em `RENDER_GIT_COMMIT`. Localmente essa variável não existe e o corpo continua `{"status":"ok"}`. O `/readyz` serve para o smoke test e para monitorar o Firestore; não use `/readyz` como health check do Render.
 
 O front não roda no Render. O build de produção usa as variables do GitHub `VITE_API_URL`, `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` e `VITE_FIREBASE_PROJECT_ID`, com `VITE_API_MOCK=false`.
 
