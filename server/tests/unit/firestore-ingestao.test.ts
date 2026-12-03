@@ -19,7 +19,18 @@ const batch = vi.fn(() => {
     commit: async () => {},
   }
 })
-const collection = vi.fn((colecao: string) => ({ doc: (id: string) => ({ colecao, id }), get: async () => ({ docs: [] }) }))
+const escritasDiretas: string[] = []
+const collection = vi.fn((colecao: string) => ({
+  doc: (id: string) => ({
+    colecao,
+    id,
+    get: async () => ({ exists: docs.has(`${colecao}/${id}`), data: () => docs.get(`${colecao}/${id}`) }),
+    set: async (dado: Record<string, unknown>) => {
+      escritasDiretas.push(`${colecao}/${id}`)
+      docs.set(`${colecao}/${id}`, dado)
+    },
+  }),
+  get: async () => ({ docs: [] }) }))
 
 vi.mock('firebase-admin/firestore', () => ({ getFirestore: () => ({ collection, getAll, batch }) }))
 vi.mock('../../src/infra/firebase.js', () => ({ iniciarFirebase: () => {} }))
@@ -29,6 +40,7 @@ const { ingestaoRepoFirestore } = await import('../../src/infra/firestore-ingest
 beforeEach(() => {
   docs.clear()
   lotes.length = 0
+  escritasDiretas.length = 0
   vi.clearAllMocks()
 })
 
@@ -81,5 +93,24 @@ describe('ingestaoRepoFirestore: escrita', () => {
     await repo.gravarEditais([])
     await repo.removerScores([])
     expect(batch).not.toHaveBeenCalled()
+  })
+})
+
+describe('ingestaoRepoFirestore: onde a ingestão parou (card #84)', () => {
+  const estado = { dataFinal: '20261203', iniciadoEm: '2026-11-03', atualizadoEm: '2026-11-03', consultas: { '6:BR': { proximaPagina: 3, totalPaginas: 5, concluida: false } } }
+
+  it('sem documento, não há estado; com ele, lê e escreve só ingestao/estado (1 leitura, 1 escrita)', async () => {
+    const repo = ingestaoRepoFirestore()
+    expect(await repo.lerEstado()).toBeNull()
+    await repo.gravarEstado(estado)
+    expect(escritasDiretas).toEqual(['ingestao/estado'])
+    expect(lotes).toHaveLength(0)
+    expect(await repo.lerEstado()).toEqual(estado)
+    expect(getAll).not.toHaveBeenCalled()
+  })
+
+  it('documento mal formado é tratado como sem estado (o ciclo recomeça)', async () => {
+    docs.set('ingestao/estado', { dataFinal: 'lixo' })
+    expect(await ingestaoRepoFirestore().lerEstado()).toBeNull()
   })
 })
