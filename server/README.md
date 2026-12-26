@@ -88,7 +88,7 @@ A coleta leva minutos (pausa entre páginas, retry com espera crescente). Se a r
 - `POST /jobs/ingestao-pncp` dispara em segundo plano e responde na hora: `202` (começou) ou `409` (já havia uma em andamento; o disparo é **único por instância**).
 - `GET /jobs/ingestao-pncp` devolve `{ situacao, iniciadoEm, concluidoEm?, resultado?, erro? }`. `situacao`: `em_andamento`, `concluida` (com `resultado`), `falhou` (com `erro` genérico; o detalhe real vai só para o log, nunca no corpo) ou `nunca_executada`.
 - O estado fica **em memória** (`src/ingestao/execucao.ts`), como convém à instância única do plano free - sem custo de Firestore. O polling do workflow mantém a instância acordada enquanto a coleta roda.
-- Rede de segurança: uma execução `em_andamento` por mais de 15 min (processo caiu/travou) é reportada como `falhou`, e um novo disparo é aceito. (Follow-up possível, se um dia houver mais de uma instância: registrar a última execução no Firestore para status durável e lock entre instâncias.)
+- Rede de segurança: uma execução `em_andamento` por mais de 20 min (processo caiu/travou) é reportada como `falhou`, e um novo disparo é aceito. A folga sobre o teto de consulta do workflow (~15 min) é de propósito, para os dois não sinalizarem falha no mesmo instante. (Follow-up possível, se um dia houver mais de uma instância: registrar a última execução no Firestore para status durável e lock entre instâncias.)
 
 ### Onde a ingestão parou (retomada)
 O teto `PNCP_MAX_PAGINAS` limita cada execução, mas não perde o resto: a execução seguinte **continua da página em que a anterior parou**, em vez de recomeçar sempre da página 1.

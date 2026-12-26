@@ -31,9 +31,13 @@ export interface Execucao {
 /**
  * Uma execução que fica `em_andamento` por mais que isto é tratada como PRESA (o processo caiu ou
  * travou no meio): o `status` passa a reportar `falhou`, para o workflow não consultar para sempre.
- * O workflow também tem o seu próprio teto de espera; este é a rede de segurança do lado do servidor.
+ *
+ * É DE PROPÓSITO MAIOR que o teto de consulta do workflow (~15 min, ver `ingestao-pncp.yml`): quem
+ * limita no caso normal é o workflow, com a mensagem de "não concluiu a tempo"; este só entra quando
+ * o processo morre e o workflow, numa execução futura, reaproveita a instância. Mantendo esta folga,
+ * os dois não sinalizam falha no mesmo instante.
  */
-export const EXECUCAO_PRESA_MS = 15 * 60 * 1000
+export const EXECUCAO_PRESA_MS = 20 * 60 * 1000
 
 /** Mensagem genérica de falha: o detalhe real (que pode trazer caminho de documento) vai só para o log. */
 const ERRO_GENERICO = 'Falha ao consultar o PNCP.'

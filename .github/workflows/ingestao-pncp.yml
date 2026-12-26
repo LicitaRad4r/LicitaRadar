@@ -98,7 +98,8 @@ jobs:
             exit 1
           fi
 
-          # Consulta o status até concluir/falhar (15 tentativas de pausa curta ≈ o teto de 15 min do servidor).
+          # Consulta o status até concluir/falhar: 60 tentativas de 15s ≈ 15 min. É o teto PRIMÁRIO;
+          # o servidor só marca "presa" depois de 20 min (ver EXECUCAO_PRESA_MS), para não bater junto.
           for tentativa in $(seq 1 60); do
             sleep 15
             resposta=$(curl -sS "$base/jobs/ingestao-pncp" \
