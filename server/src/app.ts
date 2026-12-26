@@ -120,7 +120,7 @@ export function buildApp(deps: Dependencias): FastifyInstance {
       return reply.status(503).send({ status: 'unavailable' })
     }
   })
-  if (deps.ingestao) rotasIngestao(app, deps.ingestao)
+  if (deps.ingestao) rotasIngestao(app, deps.ingestao, agora)
   const recalculo: RecalculoRepo = deps.recalculo ?? {
     editaisAbertos: async () => [],
     gravarScores: async () => {},

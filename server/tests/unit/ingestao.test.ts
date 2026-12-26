@@ -8,6 +8,7 @@ import { criarFontePncp, opcoesPncpDoAmbiente } from '../../src/ingestao/cliente
 import { contratacoesFixture, fonteFixture } from '../../src/ingestao/fixtures.js'
 import { dataComFuso, idDoEdital, normalizarContratacao } from '../../src/ingestao/pncp.js'
 import { lerEstadoSeguro, type EstadoIngestao } from '../../src/ingestao/estado.js'
+import { criarExecutor, EXECUCAO_PRESA_MS } from '../../src/ingestao/execucao.js'
 import { buscaPorPerfilDoAmbiente, executarIngestao, MAX_EDITAIS_PADRAO, maxEditaisDoAmbiente, type IngestaoRepo, type ResultadoIngestao } from '../../src/ingestao/servico.js'
 import { PerfilEntrada, type PerfilDados } from '../../src/perfil/schema.js'
 import { EMPRESAS } from '../../src/seed/golden.js'
@@ -798,13 +799,36 @@ describe('POST /jobs/ingestao-pncp (token do job)', () => {
   }
   const chamar = (app: ReturnType<typeof criar>['app'], headers: Record<string, string> = {}) =>
     app.inject({ method: 'POST', url: '/jobs/ingestao-pncp', headers: { 'content-type': 'application/json', ...headers }, payload: '{}' })
+  const consultar = (app: ReturnType<typeof criar>['app'], headers: Record<string, string> = {}) =>
+    app.inject({ method: 'GET', url: '/jobs/ingestao-pncp', headers })
+  /** Espera a execução em segundo plano chegar a uma situação terminal e devolve o corpo do GET. */
+  const aguardarStatus = (app: ReturnType<typeof criar>['app'], situacao: 'concluida' | 'falhou') =>
+    vi.waitFor(async () => {
+      const corpo = (await consultar(app, auth(TOKEN))).json()
+      expect(corpo.situacao).toBe(situacao)
+      return corpo
+    })
 
-  it('com o token do job, executa e devolve o resumo', async () => {
+  it('com o token do job, dispara em segundo plano (202) e o status fica concluída com o resumo', async () => {
     const { app, executar } = criar()
     const r = await chamar(app, auth(TOKEN))
-    expect(r.statusCode).toBe(200)
-    expect(r.json()).toEqual(resultado)
+    expect(r.statusCode).toBe(202)
+    expect(r.json()).toMatchObject({ situacao: 'em_andamento', iniciadoEm: expect.any(String) })
     expect(executar).toHaveBeenCalledTimes(1)
+    expect((await aguardarStatus(app, 'concluida')).resultado).toEqual(resultado)
+  })
+
+  it('segundo disparo enquanto a ingestão roda responde 409 e não dispara de novo', async () => {
+    let liberar: () => void = () => {}
+    const bloqueio = new Promise<void>((r) => { liberar = r })
+    const { app, executar } = criar({ ingestao: () => bloqueio.then(() => resultado) })
+    expect((await chamar(app, auth(TOKEN))).statusCode).toBe(202)
+    const segunda = await chamar(app, auth(TOKEN))
+    expect(segunda.statusCode).toBe(409)
+    expect(segunda.json().situacao).toBe('em_andamento')
+    expect(executar).toHaveBeenCalledTimes(1)
+    liberar()
+    await aguardarStatus(app, 'concluida')
   })
 
   it('sem token, com token errado, esquema errado ou token de usuário do Firebase: 401 e nada executa', async () => {
@@ -827,15 +851,18 @@ describe('POST /jobs/ingestao-pncp (token do job)', () => {
     expect(executar).not.toHaveBeenCalled()
   })
 
-  it('o token do job não abre as rotas de negócio, e a rota não responde a GET', async () => {
+  it('o token do job não abre as rotas de negócio; o GET de status exige o token do job', async () => {
     const { app } = criar()
     for (const url of ['/feed', '/v1/feed', '/certidoes', '/v1/perfil']) {
       const r = await app.inject({ method: 'GET', url, headers: auth(TOKEN) })
       expect(r.statusCode, url).toBe(401)
     }
-    const get = await app.inject({ method: 'GET', url: '/jobs/ingestao-pncp', headers: auth(TOKEN) })
-    expect(get.statusCode).toBe(404)
-    const prefixo = await chamar(app, auth(TOKEN)).then(() => app.inject({ method: 'POST', url: '/v1/jobs/ingestao-pncp', headers: auth(TOKEN), payload: '{}' }))
+    expect((await consultar(app)).statusCode).toBe(401) // GET de status sem token
+    expect((await consultar(app, auth('decisorA'))).statusCode).toBe(401) // com token de usuário do Firebase, não vale
+    const comToken = await consultar(app, auth(TOKEN))
+    expect(comToken.statusCode).toBe(200)
+    expect(comToken.json().situacao).toBe('nunca_executada')
+    const prefixo = await app.inject({ method: 'POST', url: '/v1/jobs/ingestao-pncp', headers: auth(TOKEN), payload: '{}' })
     expect(prefixo.statusCode).toBe(401) // fora de /jobs/ingestao-pncp vale o token do Firebase, não o do job
   })
 
@@ -854,13 +881,18 @@ describe('POST /jobs/ingestao-pncp (token do job)', () => {
     })
     expect((await chamar(semRota)).statusCode).toBe(401)
     expect((await chamar(semRota, auth(TOKEN))).statusCode).toBe(404)
+    expect((await consultar(semRota, auth(TOKEN))).statusCode).toBe(404)
   })
 
-  it('falha na ingestão responde 502 sem expor detalhes', async () => {
+  it('falha na ingestão fica como "falhou" no status, sem expor detalhes', async () => {
     const { app } = criar({ ingestao: async () => { throw new Error('conexao recusada em https://pncp.gov.br/segredo') } })
-    const r = await chamar(app, auth(TOKEN))
-    expect(r.statusCode).toBe(502)
-    expect(r.json()).toEqual({ codigo: 'ERRO_INTERNO', mensagem: expect.not.stringContaining('pncp'), requestId: expect.any(String) })
+    expect((await chamar(app, auth(TOKEN))).statusCode).toBe(202)
+    const status = await aguardarStatus(app, 'falhou')
+    expect(status.erro).toBeTruthy()
+    expect(status.resultado).toBeUndefined()
+    const texto = JSON.stringify(status)
+    expect(texto).not.toContain('pncp')
+    expect(texto).not.toContain('segredo')
   })
 
   it('o log de uma tentativa bloqueada traz só requestId, rota e status (sem o token)', async () => {
@@ -872,6 +904,56 @@ describe('POST /jobs/ingestao-pncp (token do job)', () => {
     expect(Object.keys(bloqueio).sort()).toEqual(['latenciaMs', 'level', 'msg', 'requestId', 'route', 'status', 'time'])
     expect(bloqueio.latenciaMs).toEqual(expect.any(Number))
     expect(linhas.join('')).not.toContain('token-secreto-que-nao-pode-vazar')
+  })
+})
+
+describe('executor da ingestão em segundo plano', () => {
+  const resumo = (): ResultadoIngestao => ({
+    recebidas: 0, ignoradas: { invalida: 0, modalidade: 0, sem_prazo: 0, sem_uf: 0, encerrada: 0 }, foraDaJanela: 0, descartadosPeloTeto: 0, falhasPncp: [], busca: null, ondeParou: null, empresas: 0,
+    editaisLidos: 0, editaisGravados: 0, editaisSemMudanca: 0, scoresLidos: 0, scoresGravados: 0, scoresSemMudanca: 0, scoresRemovidos: 0, leituras: 0, escritas: 0,
+  })
+
+  it('nunca disparado: status é null', () => {
+    expect(criarExecutor(async () => resumo()).status()).toBeNull()
+  })
+
+  it('dispara uma vez, recusa o segundo disparo enquanto roda e marca concluída ao terminar', async () => {
+    let liberar: (r: ResultadoIngestao) => void = () => {}
+    const promessa = new Promise<ResultadoIngestao>((r) => { liberar = r })
+    const executar = vi.fn(() => promessa)
+    const executor = criarExecutor(executar)
+    const primeira = executor.iniciar()
+    expect(primeira.jaRodando).toBe(false)
+    expect(primeira.execucao.situacao).toBe('em_andamento')
+    expect(executor.iniciar().jaRodando).toBe(true)
+    expect(executar).toHaveBeenCalledTimes(1)
+    const r = resumo()
+    liberar(r)
+    await vi.waitFor(() => expect(executor.status()?.situacao).toBe('concluida'))
+    expect(executor.status()?.resultado).toEqual(r)
+  })
+
+  it('uma execução presa (processo travou) vira falhou e libera um novo disparo', () => {
+    let agoraFalso = new Date('2026-11-03T06:00:00Z')
+    const executar = vi.fn(() => new Promise<ResultadoIngestao>(() => {})) // nunca resolve
+    const executor = criarExecutor(executar, { relogio: () => agoraFalso })
+    executor.iniciar()
+    expect(executor.status()?.situacao).toBe('em_andamento')
+    agoraFalso = new Date(agoraFalso.getTime() + EXECUCAO_PRESA_MS + 1000)
+    expect(executor.status()?.situacao).toBe('falhou')
+    expect(executor.iniciar().jaRodando).toBe(false) // presa não trava o disparo seguinte
+    expect(executar).toHaveBeenCalledTimes(2)
+  })
+
+  it('erro na ingestão vira falhou com motivo genérico e chama aoFalhar com o erro real', async () => {
+    const erroReal = new Error('conexao em https://pncp.gov.br/segredo')
+    const aoFalhar = vi.fn()
+    const executor = criarExecutor(async () => { throw erroReal }, { aoFalhar })
+    executor.iniciar()
+    await vi.waitFor(() => expect(executor.status()?.situacao).toBe('falhou'))
+    expect(executor.status()?.erro).toBeTruthy()
+    expect(executor.status()?.erro).not.toContain('segredo')
+    expect(aoFalhar).toHaveBeenCalledWith(erroReal)
   })
 })
 

@@ -89,7 +89,7 @@ describe('segurança (CT-SEG)', () => {
 
   /** Rotas registradas que passam pelo gancho de autenticação de usuário (fora as públicas, o preflight e o job com token próprio). */
   const rotasDeUsuario = (rotas: string[]) =>
-    rotas.filter((r) => r !== 'OPTIONS *' && !['GET /health', 'GET /healthz', 'GET /readyz', 'POST /jobs/ingestao-pncp'].includes(r))
+    rotas.filter((r) => r !== 'OPTIONS *' && !['GET /health', 'GET /healthz', 'GET /readyz', 'POST /jobs/ingestao-pncp', 'GET /jobs/ingestao-pncp'].includes(r))
   const chamarRota = (app: ReturnType<typeof criar>['app'], rota: string, authorization: string) => {
     const [metodo, caminho] = rota.split(' ') as [string, string]
     return app.inject({ method: metodo as 'GET', url: caminho.replace(/:[A-Za-z]+/g, 'x'), headers: { authorization } })
