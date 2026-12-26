@@ -1,16 +1,25 @@
 # Ingestão do PNCP — substituto do Cloud Scheduler (plano custo zero).
 # LicitaRadar: o workflow chama uma rota protegida da API.
 #
-# Ativação (Semana 5):
+# Como funciona:
+# 1. Acorda a API (/healthz) antes de disparar — o plano free do Render hiberna e o cold start
+#    respondia 502 no gateway antes de a app subir.
+# 2. Dispara a ingestão (POST /jobs/ingestao-pncp), que agora roda em SEGUNDO PLANO na API e
+#    responde na hora (202, ou 409 se já houver uma rodando).
+# 3. Consulta o status (GET /jobs/ingestao-pncp) até concluir ou falhar. O polling mantém a
+#    instância acordada enquanto a coleta roda.
+#
+# Ativação:
 # 1. Criar os secrets: API_BASE_URL, INGEST_JOB_TOKEN
 # 2. Definir a variável de repositório ENABLE_PNCP_INGEST=true
-# 3. Garantir que a API exponha a rota protegida (ex.: POST /jobs/ingestao-pncp)
+# 3. Garantir que a API exponha /healthz e a rota protegida /jobs/ingestao-pncp (POST e GET)
 #
 # Até lá o schedule não executa (ENABLE_PNCP_INGEST ≠ true).
 # workflow_dispatch permite teste manual depois que secrets e rota existirem.
 #
 # Falha avisa por e-mail: abre uma issue com o rótulo ingestao-pncp atribuída aos logins da variável
-# INGEST_ALERTA_RESPONSAVEIS (separados por vírgula), e o GitHub manda o e-mail a eles.
+# INGEST_ALERTA_RESPONSAVEIS (separados por vírgula), e o GitHub manda o e-mail a eles. A issue traz
+# o diagnóstico (HTTP e corpo da resposta), para distinguir cold start/502 de falha da própria coleta.
 # Se já houver uma issue aberta, comenta nela em vez de abrir outra.
 
 name: Ingestão PNCP
@@ -45,19 +54,79 @@ jobs:
             exit 1
           fi
 
-      - name: Disparar ingestão
+      - name: Acordar a API
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+        run: |
+          set -uo pipefail
+          base="${API_BASE_URL%/}"
+          echo "Aguardando /healthz responder 200 (o plano free do Render hiberna e leva cold start)..."
+          for tentativa in $(seq 1 30); do
+            codigo=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$base/healthz" || echo 000)
+            echo "tentativa $tentativa: HTTP $codigo"
+            if [ "$codigo" = "200" ]; then
+              echo "API no ar."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "A API não respondeu 200 em /healthz em ~5 min (cold start longo ou fora do ar)." | tee "$RUNNER_TEMP/diag.txt"
+          exit 1
+
+      - name: Disparar ingestão e aguardar
         env:
           API_BASE_URL: ${{ secrets.API_BASE_URL }}
           INGEST_JOB_TOKEN: ${{ secrets.INGEST_JOB_TOKEN }}
         run: |
-          set -euo pipefail
-          curl -fsS -X POST "${API_BASE_URL%/}/jobs/ingestao-pncp" \
+          set -uo pipefail
+          base="${API_BASE_URL%/}"
+          diag="$RUNNER_TEMP/diag.txt"
+
+          # Dispara. A ingestão roda em segundo plano na API: a resposta é imediata (202 começou, 409 já rodava).
+          resposta=$(curl -sS -X POST "$base/jobs/ingestao-pncp" \
             -H "Authorization: Bearer ${INGEST_JOB_TOKEN}" \
             -H "Content-Type: application/json" \
             -d '{}' \
-            -o /tmp/ingest-response.json \
-            -w "\nHTTP %{http_code}\n"
-          cat /tmp/ingest-response.json
+            --max-time 30 \
+            -w $'\n%{http_code}' || true)
+          codigo=$(printf '%s' "$resposta" | tail -n1)
+          corpo=$(printf '%s' "$resposta" | sed '$d')
+          echo "POST /jobs/ingestao-pncp -> HTTP $codigo"
+          echo "$corpo"
+          if [ "$codigo" != "202" ] && [ "$codigo" != "409" ]; then
+            { echo "O disparo respondeu HTTP $codigo (esperado 202 ou 409). Corpo: $corpo"; } | tee "$diag"
+            exit 1
+          fi
+
+          # Consulta o status até concluir/falhar (15 tentativas de pausa curta ≈ o teto de 15 min do servidor).
+          for tentativa in $(seq 1 60); do
+            sleep 15
+            resposta=$(curl -sS "$base/jobs/ingestao-pncp" \
+              -H "Authorization: Bearer ${INGEST_JOB_TOKEN}" \
+              --max-time 30 \
+              -w $'\n%{http_code}' || true)
+            codigo=$(printf '%s' "$resposta" | tail -n1)
+            corpo=$(printf '%s' "$resposta" | sed '$d')
+            situacao=$(printf '%s' "$corpo" | grep -o '"situacao":"[^"]*"' | head -n1 | cut -d'"' -f4 || true)
+            echo "status (tentativa $tentativa): HTTP $codigo situacao=${situacao:-?}"
+            if [ "$codigo" != "200" ]; then
+              { echo "A consulta de status respondeu HTTP $codigo. Corpo: $corpo"; } | tee "$diag"
+              exit 1
+            fi
+            case "$situacao" in
+              concluida)
+                echo "Ingestão concluída."
+                echo "$corpo"
+                exit 0
+                ;;
+              falhou)
+                { echo "A ingestão terminou com falha. Corpo: $corpo"; } | tee "$diag"
+                exit 1
+                ;;
+            esac
+          done
+          echo "A ingestão não concluiu dentro do tempo de consulta ao status." | tee "$diag"
+          exit 1
 
       - name: Avisar a falha por e-mail
         if: failure()
@@ -70,14 +139,16 @@ jobs:
         run: |
           set -euo pipefail
           gh label create ingestao-pncp --color d73a4a --description "Falha na ingestão diária do PNCP" 2>/dev/null || true
+          diag="$RUNNER_TEMP/diag.txt"
           mensagem="A ingestão do PNCP falhou em $(date -u '+%Y-%m-%d %H:%M UTC') (disparo: ${DISPARO}). Veja o log da execução: ${ENDERECO_DA_EXECUCAO}"
+          if [ -f "$diag" ]; then
+            mensagem="${mensagem}"$'\n\n'"Diagnóstico: $(cat "$diag")"
+          fi
           issue_aberta=$(gh issue list --label ingestao-pncp --state open --limit 1 --json number --jq '.[0].number // empty')
           if [ -n "$issue_aberta" ]; then
             gh issue comment "$issue_aberta" --body "$mensagem"
           else
-            corpo="$mensagem
-
-          Feche esta issue quando a ingestão voltar a funcionar."
+            corpo="${mensagem}"$'\n\n'"Feche esta issue quando a ingestão voltar a funcionar."
             gh issue create --title "Falha na ingestão do PNCP" --label ingestao-pncp --assignee "$RESPONSAVEIS" --body "$corpo" \
               || gh issue create --title "Falha na ingestão do PNCP" --label ingestao-pncp --body "$corpo"
           fi
